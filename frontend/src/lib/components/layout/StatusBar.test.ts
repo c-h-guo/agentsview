@@ -107,20 +107,34 @@ describe("StatusBar", () => {
     await unmount(component);
   });
 
-  it("shows the omitted path count in French", async () => {
+  it("shows how many skipped paths the list omits, in French", async () => {
     await setLocale("fr", { reload: false });
-    sync.remoteHosts = [{ host: "alpha", last_error: "", last_sync: "2026-04-08T04:59:00Z", skipped_files: { count: 300, paths: [] } }];
+    sync.remoteHosts = [{ host: "alpha", last_error: "", last_sync: "2026-04-08T04:59:00Z", skipped_files: { count: 300, paths: ["/sessions/a.jsonl", "/sessions/b.jsonl"] } }];
     const component = mount(StatusBar, { target: document.body });
     try {
       await tick();
       const trigger = document.querySelector<HTMLButtonElement>(".remote-sync-trigger")!;
       trigger.click();
       await tick();
-      expect(document.getElementById(trigger.getAttribute("aria-controls")!)!.textContent).toContain("et 300 de plus");
+      expect(document.getElementById(trigger.getAttribute("aria-controls")!)!.textContent).toContain("et 298 de plus");
     } finally {
       await unmount(component);
       await setLocale("en", { reload: false });
     }
+  });
+
+  it("shows only the count when the skipped paths are over the bound", async () => {
+    sync.remoteHosts = [{ host: "alpha", last_error: "", last_sync: "2026-04-08T04:59:00Z", skipped_files: { count: 300, paths: [] } }];
+    const component = mount(StatusBar, { target: document.body });
+    await tick();
+    const trigger = document.querySelector<HTMLButtonElement>(".remote-sync-trigger")!;
+    trigger.click();
+    await tick();
+    const detail = document.getElementById(trigger.getAttribute("aria-controls")!)!;
+    expect(detail.textContent).toContain("300 files skipped");
+    expect(detail.textContent).not.toContain("more");
+    expect(detail.querySelector("li")).toBeNull();
+    await unmount(component);
   });
 
   it("pauses Codex Cloud polling while hidden and resumes when visible", async () => {

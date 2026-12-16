@@ -351,9 +351,9 @@
             <ul class="remote-sync-paths">
               {#each openRemote.skipped_files.paths as path, index (index)}<li>{path}</li>{/each}
             </ul>
-          {/if}
-          {#if openRemote.skipped_files.count > openRemote.skipped_files.paths.length}
-            <span>{m.status_bar_remote_sync_skipped_more({ count: openRemote.skipped_files.count - openRemote.skipped_files.paths.length })}</span>
+            {#if openRemote.skipped_files.count > openRemote.skipped_files.paths.length}
+              <span class="remote-sync-more">{m.status_bar_remote_sync_skipped_more({ count: openRemote.skipped_files.count - openRemote.skipped_files.paths.length })}</span>
+            {/if}
           {/if}
         {/if}
       </div>
@@ -489,12 +489,21 @@
     overflow-wrap: anywhere;
   }
 
+  .remote-sync-paths li + li {
+    margin-top: var(--space-2);
+  }
+
   .remote-sync-paths {
-    margin: var(--space-2) 0 0;
+    margin: var(--space-3) 0 0;
     padding: 0;
     list-style: none;
     font-family: var(--font-mono);
     font-size: var(--font-size-xs);
+  }
+
+  .remote-sync-more {
+    display: block;
+    margin-top: var(--space-3);
   }
 
   .remote-sync-error {
