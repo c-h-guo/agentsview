@@ -171,6 +171,36 @@ func TestRemoteManifestUnreadableStatus(t *testing.T) {
 	assert.Zero(t, stats.SkippedFiles.Count)
 }
 
+func TestRemoteUnreadableSessionWithReadableMetadata(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "project")
+	require.NoError(t, os.MkdirAll(project, 0o755))
+	bad := filepath.Join(project, "bad.jsonl")
+	good := filepath.Join(project, "good.jsonl")
+	content := []byte(testjsonl.NewSessionBuilder().AddClaudeUser("2024-01-01T00:00:00Z", "hello").String())
+	require.NoError(t, os.WriteFile(bad, content, 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "settings.json"), []byte(`{}`), 0o644))
+	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	source := unreadableManifestSource{dirSource: dirSource{targets: TargetSet{Dirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}}}, unreadable: bad}
+	hs := RemoteSync{Host: "devbox", DataDir: t.TempDir(), DB: database, Source: source.dirSource}
+	_, err = hs.Run(t.Context())
+	require.NoError(t, err)
+	hs.Source = source
+	_, err = hs.Run(t.Context())
+	assert.ErrorContains(t, err, "no readable source files")
+	require.NoError(t, os.WriteFile(good, content, 0o644))
+	for range 2 {
+		stats, runErr := hs.Run(t.Context())
+		require.NoError(t, runErr)
+		assert.Equal(t, 1, stats.SkippedFiles.Count)
+	}
+	require.NoError(t, os.Remove(good))
+	_, err = hs.Run(t.Context())
+	assert.ErrorContains(t, err, "no readable source files")
+}
+
 func TestRemoteManifestAndImporterCountUnreadableOnce(t *testing.T) {
 	root := t.TempDir()
 	project := filepath.Join(root, "project")

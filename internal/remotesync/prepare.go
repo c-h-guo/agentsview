@@ -469,7 +469,6 @@ type PreparedRemote struct {
 	unreadableSeen            map[string]struct{}
 	unreadableLastPath        string
 	unreadablePathBytes       int
-	readableFiles             int
 }
 
 type preparedMirrorImport struct {
@@ -579,9 +578,6 @@ func (hs RemoteSync) prepare(
 			prepared.unreadableLastPath = entry.Path
 			prepared.addUnreadable(entry.Path)
 		}
-		if err == nil && !entry.Unreadable {
-			prepared.readableFiles++
-		}
 		if _, remote := errors.AsType[*manifestOrderError](err); err == nil || remote {
 			return err
 		}
@@ -654,20 +650,6 @@ func (p *PreparedRemote) ImportActive(ctx context.Context) (result SyncStats, re
 	if p == nil || p.closing || p.closed {
 		return SyncStats{}, errors.New("prepared remote source is closed")
 	}
-	if p.unreadable.Count > 0 && p.readableFiles == 0 {
-		return SyncStats{}, errors.New("remote import has no readable source files")
-	}
-	manifestUnreadable := p.unreadable.Count
-	defer func() {
-		if resultErr != nil || manifestUnreadable == 0 {
-			return
-		}
-		if p.readableFiles <= p.unreadable.Count-manifestUnreadable {
-			resultErr = errors.New("remote import has no readable source files")
-			return
-		}
-		result.SkippedFiles = p.unreadable
-	}()
 	if p.mirrorImport == nil {
 		if p.legacy {
 			stats, err := p.sync.importRoot(ctx, p.targets, p.root, p.originMetadataProvider())
@@ -678,11 +660,31 @@ func (p *PreparedRemote) ImportActive(ctx context.Context) (result SyncStats, re
 			return stats, nil
 		}
 		var stats SyncStats
+		if p.unreadable.Count > 0 {
+			readable, err := p.hasReadableSource(ctx)
+			if err != nil {
+				return stats, err
+			}
+			if !readable {
+				return stats, errors.New("remote import has no readable source files")
+			}
+			stats.SkippedFiles = p.unreadable
+		}
 		p.applyActiveOriginMetadata(ctx, &stats, true)
 		return stats, nil
 	}
 	stats, err := p.mirrorImport.pending.Execute(ctx)
 	p.mirrorImport.outcome = stats.JournalOutcome
+	if err == nil && p.unreadable.Count > 0 {
+		readable, checkErr := p.hasReadableSource(ctx)
+		if checkErr != nil {
+			return stats, checkErr
+		}
+		if !readable {
+			return stats, errors.New("remote import has no readable source files")
+		}
+		stats.SkippedFiles = p.unreadable
+	}
 	if err != nil || !stats.ProcessingComplete() {
 		p.reportDeltaImport(stats)
 		return stats, err
@@ -710,6 +712,60 @@ func (p *PreparedRemote) ImportActive(ctx context.Context) (result SyncStats, re
 	p.mirrorImport.outcome = stats.JournalOutcome
 	p.reportDeltaImport(stats)
 	return stats, nil
+}
+
+// hasReadableSource asks providers to identify sources in the mirror. A
+// retained copy under an unreadable remote path is not evidence of a source
+// that can be imported on this pass.
+func (p *PreparedRemote) hasReadableSource(ctx context.Context) (bool, error) {
+	layout, err := newImportLayout(p.targets, p.root)
+	if err != nil {
+		return false, err
+	}
+	layout.paths.host = p.sync.Host
+	for agent, roots := range layout.engineDirs {
+		provider, ok := parser.NewProvider(agent, parser.ProviderConfig{
+			Roots: roots, Machine: p.sync.Host, MetadataDirs: layout.metadataDirs[agent],
+			PathRewriter: layout.paths.pathRewriter(), StoredPathResolver: layout.paths.storedPathResolver(),
+		})
+		if !ok {
+			continue
+		}
+		found := errors.New("readable source found")
+		visit := func(source parser.SourceRef) error {
+			path, _, _ := strings.Cut(source.DisplayPath, "#")
+			remote := strings.TrimPrefix(layout.paths.pathRewriter()(path), p.sync.Host+":")
+			for unreadable := range p.unreadableSeen {
+				if _, within := remoteArchiveRel(unreadable, remote); within {
+					return nil
+				}
+			}
+			if _, err := provider.Fingerprint(ctx, source); err == nil {
+				return found
+			}
+			return ctx.Err()
+		}
+		var discoverErr error
+		if stream, ok := provider.(parser.StreamingDiscoverer); ok && provider.Capabilities().Source.StreamingDiscovery == parser.CapabilitySupported {
+			discoverErr = stream.DiscoverEach(ctx, visit)
+		} else {
+			var sources []parser.SourceRef
+			sources, discoverErr = provider.Discover(ctx)
+			for _, source := range sources {
+				if discoverErr != nil {
+					break
+				}
+				discoverErr = visit(source)
+			}
+		}
+		if errors.Is(discoverErr, found) {
+			return true, nil
+		}
+		if discoverErr != nil {
+			return false, discoverErr
+		}
+	}
+	return false, ctx.Err()
 }
 
 func (p *PreparedRemote) reportDeltaImport(stats SyncStats) {
