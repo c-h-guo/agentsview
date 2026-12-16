@@ -3,7 +3,6 @@ package remotesync
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -401,7 +400,7 @@ func TestRemoteSyncAppliesAChangeTooLargeToHoldInMemory(t *testing.T) {
 				assert.NotContains(t, details, fallback)
 			}
 			assert.NoFileExists(t, stale)
-			assert.FileExists(t, vanished)
+			assert.NoFileExists(t, vanished)
 			added, err := safeRemappedRemotePath(mirrorRoot, filepath.Join(remoteDir, "project-b", "project-b.jsonl"))
 			require.NoError(t, err)
 			assert.FileExists(t, added)
@@ -417,50 +416,4 @@ func TestRemoteSyncAppliesAChangeTooLargeToHoldInMemory(t *testing.T) {
 			}
 		})
 	}
-}
-
-type archiveOmittingSource struct {
-	Source
-	path string
-}
-
-func (s archiveOmittingSource) Archive(ctx context.Context, request ArchiveRequest) (*ArchiveStream, error) {
-	hidden := s.path + ".hidden"
-	if err := os.Rename(s.path, hidden); err != nil {
-		return nil, err
-	}
-	stream, err := s.Source.Archive(ctx, request)
-	return stream, errors.Join(err, os.Rename(hidden, s.path))
-}
-
-func TestRemoteSyncReportsArchiveOmissionAndRetries(t *testing.T) {
-	remote := newMirrorTestRemote(t)
-	path := remote.writeSession(t, "session.jsonl", time.Now(), "original")
-	database, hs := newMirrorSync(t, remote, t.TempDir())
-	_, err := hs.Run(t.Context())
-	require.NoError(t, err)
-	mirror := remappedRemotePath(MirrorDir(hs.DataDir, hs.Host), path)
-	before, err := os.ReadFile(mirror)
-	require.NoError(t, err)
-	remote.writeSession(t, "session.jsonl", time.Now().Add(time.Second), "replacement")
-	original := hs.Source
-	hs.Source = archiveOmittingSource{Source: original, path: path}
-	_, err = hs.Run(t.Context())
-	require.NoError(t, err)
-	after, err := os.ReadFile(mirror)
-	require.NoError(t, err)
-	assert.Equal(t, before, after)
-	statuses, err := database.RemoteSyncStatuses(t.Context())
-	require.NoError(t, err)
-	require.NotNil(t, statuses[hs.Host].Skipped)
-	assert.Contains(t, statuses[hs.Host].Skipped.Paths, path)
-	hs.Source = original
-	_, err = hs.Run(t.Context())
-	require.NoError(t, err)
-	after, err = os.ReadFile(mirror)
-	require.NoError(t, err)
-	assert.Contains(t, string(after), "replacement")
-	statuses, err = database.RemoteSyncStatuses(t.Context())
-	require.NoError(t, err)
-	assert.Nil(t, statuses[hs.Host].Skipped)
 }

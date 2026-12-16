@@ -2,7 +2,6 @@ package remotesync
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -28,8 +27,7 @@ type RemoteSyncLifecycle struct {
 }
 
 type RemoteSync struct {
-	Host           string
-	archiveOmitted func(string)
+	Host string
 	// Source fetches the remote half of the sync. Required.
 	Source                  Source
 	Full                    bool
@@ -177,7 +175,7 @@ func (hs RemoteSync) downloadIntoMirror(
 	mirrorRoot string,
 ) error {
 	return hs.downloadFilesIntoMirror(
-		ctx, targets, fetch, nil, full, mirrorRoot,
+		ctx, targets, fetch, full, mirrorRoot,
 		fmt.Sprintf("%d changed files", len(fetch)),
 	)
 }
@@ -188,7 +186,6 @@ func (hs RemoteSync) downloadFilesIntoMirror(
 	ctx context.Context,
 	targets TargetSet,
 	fetch []string,
-	largeFetch *spill.List,
 	full bool,
 	mirrorRoot string,
 	files string,
@@ -222,43 +219,12 @@ func (hs RemoteSync) downloadFilesIntoMirror(
 			)
 		}
 	}()
-	var index *sql.DB
-	if largeFetch != nil {
-		index, err = archive.indexArchiveFiles(ctx)
-		if err != nil {
-			return err
-		}
-		defer func() { err = errors.Join(err, index.Close()) }()
-	}
-	applyBatch := func(batch []string) error {
-		var present []string
-		var err error
-		if index != nil {
-			present, err = indexedArchiveFiles(ctx, index, batch, hs.archiveOmitted)
-		} else {
-			present, err = archive.archiveFiles(ctx, batch, hs.archiveOmitted)
-		}
-		if err != nil {
-			return err
-		}
-		if err := RemoveMirrorTypeConflicts(mirrorRoot, present); err != nil {
-			return err
-		}
-		return RemoveMirrorFetchFiles(mirrorRoot, filesWithoutAppends(present, request.DeltaAppends))
-	}
-	if largeFetch != nil {
-		for batch, batchErr := range pathBatches(largeFetch, mirrorBatchBytes) {
-			if batchErr != nil {
-				return batchErr
-			}
-			if err := applyBatch(batch); err != nil {
-				return err
-			}
-		}
-	} else if fetch != nil {
-		if err := applyBatch(fetch); err != nil {
-			return err
-		}
+	// A file offered for append keeps its mirror copy: an appended entry
+	// continues it, and a whole-file entry replaces it.
+	if err := RemoveMirrorFetchFiles(
+		mirrorRoot, filesWithoutAppends(fetch, request.DeltaAppends),
+	); err != nil {
+		return err
 	}
 	extractStarted := time.Now()
 	var extractErr error
@@ -274,8 +240,23 @@ func (hs RemoteSync) downloadFilesIntoMirror(
 		extractErr = archive.extractSelected(
 			ctx, mirrorRoot, selected, hs.Progress, extractLabel,
 		)
-	} else {
+	} else if len(request.DeltaAppends) == 0 {
 		extractErr = archive.extract(ctx, mirrorRoot, hs.Progress, extractLabel)
+	} else {
+		// Only a request that offered appends needs the extracted names. Its
+		// archive holds at most the batch of files it asked for, so the set
+		// stays as small as the batch. A full archive never records names.
+		var extracted map[string]struct{}
+		extracted, extractErr = archive.extractRecording(
+			ctx, mirrorRoot, hs.Progress, extractLabel,
+		)
+		if extractErr == nil {
+			// A file that vanished remotely after the manifest has no entry.
+			// Drop its kept copy, as the up-front eviction does for the rest.
+			extractErr = RemoveMirrorFetchFiles(
+				mirrorRoot, omittedAppends(request.DeltaAppends, extracted),
+			)
+		}
 	}
 	hs.logArchiveTransfer(archive, downloadDuration, extractStarted)
 	if extractErr != nil {
@@ -316,7 +297,20 @@ func (hs RemoteSync) applyLargeMirrorChange(
 		hs.reportProgressDetail(hs.Host +
 			" refused a partial download; downloading the full session archive instead")
 	}
-	return hs.downloadFilesIntoMirror(ctx, targets, nil, delta.Fetch, true, mirrorRoot, "session archive")
+	// The full archive omits a file that vanished after the manifest listed
+	// it, so the old copies go first.
+	for batch, err := range pathBatches(delta.Fetch, mirrorBatchBytes) {
+		if err != nil {
+			return err
+		}
+		if err := RemoveMirrorTypeConflicts(mirrorRoot, batch); err != nil {
+			return err
+		}
+		if err := RemoveMirrorFetchFiles(mirrorRoot, batch); err != nil {
+			return err
+		}
+	}
+	return hs.downloadIntoMirror(ctx, targets, nil, true, mirrorRoot)
 }
 
 // downloadMirrorBatches fetches the listed files as delta archive requests,
@@ -329,11 +323,11 @@ func (hs RemoteSync) downloadMirrorBatches(
 	mirrorRoot string,
 ) (refused bool, err error) {
 	number, done := 0, 0
-	reportOmitted := hs.archiveOmitted
-	var omitted []string
-	hs.archiveOmitted = func(path string) { omitted = append(omitted, path) }
 	for batch, err := range pathBatches(fetch, mirrorBatchBytes) {
 		if err != nil {
+			return false, err
+		}
+		if err := RemoveMirrorTypeConflicts(mirrorRoot, batch); err != nil {
 			return false, err
 		}
 		number++
@@ -342,17 +336,12 @@ func (hs RemoteSync) downloadMirrorBatches(
 		if number > 1 || done < fetch.Len() {
 			files = fmt.Sprintf("batch %d (%d of %d changed files)", number, done, fetch.Len())
 		}
-		err = hs.downloadFilesIntoMirror(ctx, targets, batch, nil, false, mirrorRoot, files)
+		err = hs.downloadFilesIntoMirror(ctx, targets, batch, false, mirrorRoot, files)
 		if isRemoteRefusal(err) {
 			return true, nil
 		}
 		if err != nil {
 			return false, err
-		}
-	}
-	if reportOmitted != nil {
-		for _, path := range omitted {
-			reportOmitted(path)
 		}
 	}
 	return false, nil

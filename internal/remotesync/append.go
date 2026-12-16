@@ -213,11 +213,26 @@ func filesWithoutAppends(fetch []string, appends []DeltaAppend) []string {
 	for _, base := range appends {
 		offered[base.Path] = struct{}{}
 	}
-	rest := make([]string, 0, len(fetch))
+	rest := make([]string, 0, len(fetch)-len(appends))
 	for _, path := range fetch {
 		if _, ok := offered[path]; !ok {
 			rest = append(rest, path)
 		}
 	}
 	return rest
+}
+
+// omittedAppends returns the offered files the archive did not include.
+func omittedAppends(appends []DeltaAppend, extracted map[string]struct{}) []string {
+	var omitted []string
+	for _, base := range appends {
+		name, err := safeRemotePathArchiveName(base.Path)
+		if err != nil {
+			continue
+		}
+		if _, ok := extracted[filepath.ToSlash(filepath.Clean(name))]; !ok {
+			omitted = append(omitted, base.Path)
+		}
+	}
+	return omitted
 }

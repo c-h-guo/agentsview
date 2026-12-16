@@ -489,8 +489,12 @@ func RemoveMirrorTypeConflicts(mirrorRoot string, fetch []string) error {
 	return nil
 }
 
-// RemoveMirrorFetchFiles evicts mirror copies whose replacements were found
-// in a downloaded archive. Omitted files retain their existing copies.
+// RemoveMirrorFetchFiles evicts the old mirror copy of each requested file
+// after its replacement archive has downloaded successfully. A live remote
+// file can disappear after the manifest advertised it; archive writers omit
+// that vanished file, and removing the old copy ensures it cannot remain as a
+// stale SQLite sidecar. The next extraction restores every file that was
+// actually present in the downloaded archive.
 func RemoveMirrorFetchFiles(mirrorRoot string, fetch []string) error {
 	for _, remotePath := range fetch {
 		local, err := safeRemappedRemotePath(mirrorRoot, remotePath)
