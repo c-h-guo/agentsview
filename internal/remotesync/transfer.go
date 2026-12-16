@@ -167,20 +167,7 @@ func (a *downloadedArchive) extract(
 	report syncpkg.ProgressFunc,
 	label string,
 ) (err error) {
-	return a.extractWithSelection(ctx, dst, nil, nil, report, label)
-}
-
-// extractRecording extracts every entry and returns the cleaned names of the
-// regular files it wrote.
-func (a *downloadedArchive) extractRecording(
-	ctx context.Context,
-	dst string,
-	report syncpkg.ProgressFunc,
-	label string,
-) (map[string]struct{}, error) {
-	extracted := make(map[string]struct{})
-	err := a.extractWithSelection(ctx, dst, nil, extracted, report, label)
-	return extracted, err
+	return a.extractWithSelection(ctx, dst, nil, nil, report, label, false)
 }
 
 func (a *downloadedArchive) extractSelected(
@@ -190,7 +177,7 @@ func (a *downloadedArchive) extractSelected(
 	report syncpkg.ProgressFunc,
 	label string,
 ) error {
-	return a.extractWithSelection(ctx, dst, selected, nil, report, label)
+	return a.extractWithSelection(ctx, dst, selected, nil, report, label, false)
 }
 
 func (a *downloadedArchive) extractWithSelection(
@@ -199,6 +186,7 @@ func (a *downloadedArchive) extractWithSelection(
 	selected, extracted map[string]struct{},
 	report syncpkg.ProgressFunc,
 	label string,
+	scanOnly bool,
 ) (err error) {
 	if report != nil {
 		report(syncpkg.Progress{Detail: label})
@@ -237,7 +225,7 @@ func (a *downloadedArchive) extractWithSelection(
 		return fmt.Errorf("unsupported archive encoding %q", a.encoding)
 	}
 	stream = ctxio.Reader{Context: ctx, Reader: stream}
-	if _, err := extractTarStream(ctx, stream, dst, selected, extracted); err != nil {
+	if _, err := extractTarStream(ctx, stream, dst, selected, extracted, scanOnly); err != nil {
 		return fmt.Errorf("extract archive: %w", err)
 	}
 	return nil
@@ -257,4 +245,31 @@ func (a *downloadedArchive) Close() error {
 	a.dir = ""
 	a.path = ""
 	return nil
+}
+
+// archiveFiles finds requested files before any mirror copy is removed.
+// It also handles older peers that silently omit files from their archives.
+func (a *downloadedArchive) archiveFiles(ctx context.Context, fetch []string, omitted func(string)) ([]string, error) {
+	selected := make(map[string]struct{}, len(fetch))
+	for _, path := range fetch {
+		name, err := safeRemotePathArchiveName(path)
+		if err != nil {
+			return nil, err
+		}
+		selected[filepath.ToSlash(filepath.Clean(name))] = struct{}{}
+	}
+	found := make(map[string]struct{}, len(selected))
+	if err := a.extractWithSelection(ctx, a.dir, selected, found, nil, "", true); err != nil {
+		return nil, err
+	}
+	present := make([]string, 0, len(fetch))
+	for _, path := range fetch {
+		name, _ := safeRemotePathArchiveName(path)
+		if _, ok := found[filepath.ToSlash(filepath.Clean(name))]; ok {
+			present = append(present, path)
+		} else if omitted != nil {
+			omitted(path)
+		}
+	}
+	return present, nil
 }

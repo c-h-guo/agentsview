@@ -1029,6 +1029,7 @@ func (hs RemoteSync) prepareMirror(
 	mirrorRoot string,
 	prepared *PreparedRemote,
 ) (result *preparedMirrorImport, retErr error) {
+	hs.archiveOmitted = prepared.addUnreadable
 	fullReason := hs.FullReason
 	if hs.Full && fullReason == "" {
 		fullReason = FullImportExplicit
@@ -1322,9 +1323,6 @@ func (hs RemoteSync) prepareMirror(
 		}
 	} else {
 		if err := ApplyMirrorDeletions(mirrorRoot, deletions); err != nil {
-			return nil, err
-		}
-		if err := RemoveMirrorTypeConflicts(mirrorRoot, fetch); err != nil {
 			return nil, err
 		}
 		if len(fetch) > 0 {

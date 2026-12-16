@@ -28,7 +28,7 @@ const (
 func ExtractTarStream(
 	ctx context.Context, r io.Reader, dst string,
 ) (int, error) {
-	return extractTarStream(ctx, r, dst, nil, nil)
+	return extractTarStream(ctx, r, dst, nil, nil, false)
 }
 
 // extractTarStream extracts the entries in selected, or every entry when
@@ -36,7 +36,7 @@ func ExtractTarStream(
 // every regular file it wrote.
 func extractTarStream(
 	ctx context.Context, r io.Reader, dst string,
-	selected, extracted map[string]struct{},
+	selected, extracted map[string]struct{}, scanOnly bool,
 ) (int, error) {
 	endMarkerReader := &tarEndMarkerReader{r: r}
 	tr := tar.NewReader(endMarkerReader)
@@ -68,6 +68,12 @@ func extractTarStream(
 			if _, ok := selected[name]; !ok {
 				continue
 			}
+		}
+		if scanOnly {
+			if extracted != nil && (hdr.Typeflag == tar.TypeReg || hdr.Typeflag == tar.TypeRegA) {
+				extracted[filepath.ToSlash(filepath.Clean(hdr.Name))] = struct{}{}
+			}
+			continue
 		}
 		selfLink, err := extractEntry(tr, dst, hdr)
 		if err != nil {

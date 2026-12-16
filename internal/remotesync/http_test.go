@@ -358,7 +358,7 @@ func TestHTTPSyncReportsCompressedTransferThenExtraction(t *testing.T) {
 	}
 	mirrorRoot := filepath.Join(t.TempDir(), "remote-mirrors", "devbox")
 	err = hs.downloadIntoMirror(
-		t.Context(), TargetSet{}, []string{"session.jsonl"},
+		t.Context(), TargetSet{}, []string{"/home/user/.claude/projects/test/session.jsonl"},
 		false, mirrorRoot,
 	)
 	require.NoError(t, err)
@@ -571,7 +571,7 @@ func TestHTTPSyncRemovesSpooledArchive(t *testing.T) {
 			mirrorRoot := filepath.Join(parent, "devbox")
 
 			err := (RemoteSync{Host: "devbox", Source: HTTPSource{URL: ts.URL, Client: ts.Client()}}).downloadIntoMirror(
-				t.Context(), TargetSet{}, []string{"session.jsonl"},
+				t.Context(), TargetSet{}, []string{"/home/user/.claude/projects/test/session.jsonl"},
 				false, mirrorRoot,
 			)
 			if tt.wantErr {
@@ -617,7 +617,7 @@ func TestHTTPSyncMirrorRetainsPostExtractionSpoolCleanup(t *testing.T) {
 	mirrorRoot := filepath.Join(t.TempDir(), "mirrors", "devbox")
 
 	err := hs.downloadIntoMirror(
-		t.Context(), TargetSet{}, []string{"session.jsonl"},
+		t.Context(), TargetSet{}, []string{"/home/user/session.jsonl"},
 		false, mirrorRoot,
 	)
 
@@ -2589,7 +2589,7 @@ func TestHTTPSyncMirrorSecondSyncTransfersOnlyDelta(t *testing.T) {
 	assert.Equal(t, 0, stats.SessionsSynced)
 }
 
-func TestHTTPSyncMirrorRemovesSidecarThatVanishesDuringDeltaArchive(t *testing.T) {
+func TestHTTPSyncMirrorPreservesSidecarThatVanishesDuringDeltaArchive(t *testing.T) {
 	remote := newMirrorTestRemote(t)
 	base := time.Date(2026, 7, 8, 10, 0, 0, 123456789, time.UTC)
 	remote.writeSession(t, "a.jsonl", base, "session a")
@@ -2617,6 +2617,11 @@ func TestHTTPSyncMirrorRemovesSidecarThatVanishesDuringDeltaArchive(t *testing.T
 		}
 	}
 
+	prepared, err = hs.Prepare(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, SkippedFiles{Count: 1, Paths: []string{wal}}, prepared.UnreadableFiles())
+	require.NoError(t, prepared.Close())
+	assert.FileExists(t, localWAL)
 	prepared, err = hs.Prepare(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, prepared.Close())
@@ -5006,4 +5011,42 @@ func TestRemoteSyncPartialOutcomeAndCancellation(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, statuses["host-a"].LastError)
 	require.Nil(t, statuses["host-a"].Skipped)
+}
+
+func TestMirrorTransferPreservesOmittedFile(t *testing.T) {
+	for _, mode := range []string{"delta", "full", "large full"} {
+		t.Run(mode, func(t *testing.T) {
+			missing := "/sessions/missing.jsonl"
+			present := "/sessions/present.jsonl"
+			name, err := safeRemotePathArchiveName(present)
+			require.NoError(t, err)
+			archive := buildHTTPTestTar(t, map[string]string{name: "new"})
+			ts := newCurrentProtocolServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write(archive)
+			}))
+			t.Cleanup(ts.Close)
+			root := filepath.Join(t.TempDir(), "mirror")
+			old := writeMirrorFile(t, root, missing, "old", time.Now())
+			replaced := writeMirrorFile(t, root, present, "previous", time.Now())
+			var omitted []string
+			hs := RemoteSync{Host: "devbox", Source: HTTPSource{URL: ts.URL, Client: ts.Client()}, archiveOmitted: func(path string) { omitted = append(omitted, path) }}
+			if mode == "large full" {
+				fetch := newMirrorList(root, "fetch")
+				t.Cleanup(func() { require.NoError(t, fetch.Close()) })
+				require.NoError(t, fetch.Append(present))
+				require.NoError(t, fetch.Append(missing))
+				err = hs.downloadFilesIntoMirror(t.Context(), TargetSet{}, nil, fetch, true, root, "files")
+			} else {
+				err = hs.downloadIntoMirror(t.Context(), TargetSet{}, []string{present, missing}, mode == "full", root)
+			}
+			require.NoError(t, err)
+			assert.Equal(t, []string{missing}, omitted)
+			body, err := os.ReadFile(old)
+			require.NoError(t, err)
+			assert.Equal(t, "old", string(body))
+			body, err = os.ReadFile(replaced)
+			require.NoError(t, err)
+			assert.Equal(t, "new", string(body))
+		})
+	}
 }
