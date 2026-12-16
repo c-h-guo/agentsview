@@ -5050,3 +5050,29 @@ func TestMirrorTransferPreservesOmittedFile(t *testing.T) {
 		})
 	}
 }
+
+func TestLargeArchiveIndexScansOnceAcrossBatches(t *testing.T) {
+	first, second := "/sessions/first.jsonl", "/sessions/second.jsonl"
+	firstName, err := safeRemotePathArchiveName(first)
+	require.NoError(t, err)
+	secondName, err := safeRemotePathArchiveName(second)
+	require.NoError(t, err)
+	data := buildHTTPTestTar(t, map[string]string{firstName: "first", secondName: "second"})
+	opens := 0
+	archive := &downloadedArchive{dir: t.TempDir(), open: func() (io.ReadCloser, error) {
+		opens++
+		return io.NopCloser(bytes.NewReader(data)), nil
+	}}
+	index, err := archive.indexArchiveFiles(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, index.Close()) })
+	var omitted []string
+	report := func(path string) { omitted = append(omitted, path) }
+	for _, batch := range [][]string{{first, "/sessions/missing.jsonl"}, {second}} {
+		present, err := indexedArchiveFiles(t.Context(), index, batch, report)
+		require.NoError(t, err)
+		assert.Equal(t, batch[:1], present)
+	}
+	assert.Equal(t, []string{"/sessions/missing.jsonl"}, omitted)
+	assert.Equal(t, 1, opens)
+}

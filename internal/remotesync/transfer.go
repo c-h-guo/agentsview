@@ -3,12 +3,17 @@ package remotesync
 import (
 	"compress/gzip"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+
+	_ "github.com/mattn/go-sqlite3"
 
 	"go.kenn.io/agentsview/internal/ctxio"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
@@ -183,7 +188,7 @@ func (a *downloadedArchive) extractSelected(
 func (a *downloadedArchive) extractWithSelection(
 	ctx context.Context,
 	dst string,
-	selected, extracted map[string]struct{},
+	selected map[string]struct{}, found func(string) error,
 	report syncpkg.ProgressFunc,
 	label string,
 	scanOnly bool,
@@ -225,7 +230,7 @@ func (a *downloadedArchive) extractWithSelection(
 		return fmt.Errorf("unsupported archive encoding %q", a.encoding)
 	}
 	stream = ctxio.Reader{Context: ctx, Reader: stream}
-	if _, err := extractTarStream(ctx, stream, dst, selected, extracted, scanOnly); err != nil {
+	if _, err := extractTarStream(ctx, stream, dst, selected, found, scanOnly); err != nil {
 		return fmt.Errorf("extract archive: %w", err)
 	}
 	return nil
@@ -259,7 +264,10 @@ func (a *downloadedArchive) archiveFiles(ctx context.Context, fetch []string, om
 		selected[filepath.ToSlash(filepath.Clean(name))] = struct{}{}
 	}
 	found := make(map[string]struct{}, len(selected))
-	if err := a.extractWithSelection(ctx, a.dir, selected, found, nil, "", true); err != nil {
+	if err := a.extractWithSelection(ctx, a.dir, selected, func(name string) error {
+		found[name] = struct{}{}
+		return nil
+	}, nil, "", true); err != nil {
 		return nil, err
 	}
 	present := make([]string, 0, len(fetch))
@@ -270,6 +278,85 @@ func (a *downloadedArchive) archiveFiles(ctx context.Context, fetch []string, om
 		} else if omitted != nil {
 			omitted(path)
 		}
+	}
+	return present, nil
+}
+
+// indexArchiveFiles scans a large archive once, keeping its names on disk so
+// each fetch batch can check for omissions without rescanning the archive.
+func (a *downloadedArchive) indexArchiveFiles(ctx context.Context) (_ *sql.DB, err error) {
+	dbPath, err := filepath.Abs(filepath.Join(a.dir, "files.db"))
+	if err != nil {
+		return nil, err
+	}
+	path := filepath.ToSlash(dbPath)
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	dsn := (&url.URL{Scheme: "file", Path: path}).String()
+	index, err := sql.Open("sqlite3", dsn)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, index.Close())
+		}
+	}()
+	if _, err = index.ExecContext(ctx, "CREATE TABLE files (name TEXT PRIMARY KEY) WITHOUT ROWID"); err != nil {
+		return nil, err
+	}
+	tx, err := index.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			_ = tx.Rollback()
+		}
+	}()
+	stmt, err := tx.PrepareContext(ctx, "INSERT OR IGNORE INTO files VALUES (?)")
+	if err != nil {
+		return nil, err
+	}
+	err = a.extractWithSelection(ctx, a.dir, nil, func(name string) error {
+		_, insertErr := stmt.ExecContext(ctx, name)
+		return insertErr
+	}, nil, "", true)
+	err = errors.Join(err, stmt.Close())
+	if err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	return index, nil
+}
+
+func indexedArchiveFiles(ctx context.Context, index *sql.DB, fetch []string, omitted func(string)) ([]string, error) {
+	stmt, err := index.PrepareContext(ctx, "SELECT 1 FROM files WHERE name = ?")
+	if err != nil {
+		return nil, err
+	}
+	defer stmt.Close()
+	present := make([]string, 0, len(fetch))
+	for _, path := range fetch {
+		name, err := safeRemotePathArchiveName(path)
+		if err != nil {
+			return nil, err
+		}
+		var exists int
+		err = stmt.QueryRowContext(ctx, filepath.ToSlash(filepath.Clean(name))).Scan(&exists)
+		if errors.Is(err, sql.ErrNoRows) {
+			if omitted != nil {
+				omitted(path)
+			}
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		present = append(present, path)
 	}
 	return present, nil
 }

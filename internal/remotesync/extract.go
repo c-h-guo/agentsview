@@ -32,11 +32,10 @@ func ExtractTarStream(
 }
 
 // extractTarStream extracts the entries in selected, or every entry when
-// selected is nil. When extracted is non-nil, it records the cleaned name of
-// every regular file it wrote.
+// selected is nil. In scan mode, found receives each regular file name.
 func extractTarStream(
 	ctx context.Context, r io.Reader, dst string,
-	selected, extracted map[string]struct{}, scanOnly bool,
+	selected map[string]struct{}, found func(string) error, scanOnly bool,
 ) (int, error) {
 	endMarkerReader := &tarEndMarkerReader{r: r}
 	tr := tar.NewReader(endMarkerReader)
@@ -70,17 +69,16 @@ func extractTarStream(
 			}
 		}
 		if scanOnly {
-			if extracted != nil && (hdr.Typeflag == tar.TypeReg || hdr.Typeflag == tar.TypeRegA) {
-				extracted[filepath.ToSlash(filepath.Clean(hdr.Name))] = struct{}{}
+			if found != nil && (hdr.Typeflag == tar.TypeReg || hdr.Typeflag == tar.TypeRegA) {
+				if err := found(filepath.ToSlash(filepath.Clean(hdr.Name))); err != nil {
+					return skipped, err
+				}
 			}
 			continue
 		}
 		selfLink, err := extractEntry(tr, dst, hdr)
 		if err != nil {
 			return skipped, err
-		}
-		if extracted != nil && hdr.Typeflag == tar.TypeReg {
-			extracted[filepath.ToSlash(filepath.Clean(hdr.Name))] = struct{}{}
 		}
 		if selfLink {
 			skipped++

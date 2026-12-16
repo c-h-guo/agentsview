@@ -2,6 +2,7 @@ package remotesync
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -221,8 +222,22 @@ func (hs RemoteSync) downloadFilesIntoMirror(
 			)
 		}
 	}()
+	var index *sql.DB
+	if largeFetch != nil {
+		index, err = archive.indexArchiveFiles(ctx)
+		if err != nil {
+			return err
+		}
+		defer func() { err = errors.Join(err, index.Close()) }()
+	}
 	applyBatch := func(batch []string) error {
-		present, err := archive.archiveFiles(ctx, batch, hs.archiveOmitted)
+		var present []string
+		var err error
+		if index != nil {
+			present, err = indexedArchiveFiles(ctx, index, batch, hs.archiveOmitted)
+		} else {
+			present, err = archive.archiveFiles(ctx, batch, hs.archiveOmitted)
+		}
 		if err != nil {
 			return err
 		}
