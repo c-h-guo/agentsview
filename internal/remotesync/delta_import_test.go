@@ -799,3 +799,44 @@ func TestImporterHermesSkipsUnchangedSessionFromNewExtractionRoot(t *testing.T) 
 		})
 	}
 }
+
+func TestDeltaImportReportsUnreadableFiles(t *testing.T) {
+	for _, healthy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("healthy=%t", healthy), func(t *testing.T) {
+			database := dbtest.OpenTestDB(t)
+			root := t.TempDir()
+			remoteDir := "/sessions"
+			localDir := remappedRemotePath(root, remoteDir)
+			bad := filepath.Join(localDir, "default", "sessions", "broken.json")
+			require.NoError(t, os.MkdirAll(filepath.Dir(bad), 0o755))
+			require.NoError(t, os.WriteFile(bad, []byte("invalid json"), 0o644))
+			badSource := parser.SourceRef{Provider: parser.AgentQwenPaw, Key: bad, DisplayPath: bad, FingerprintKey: bad}
+			files := []parser.DiscoveredFile{{Path: bad, Agent: parser.AgentQwenPaw, ProviderSource: &badSource, ProviderProcess: true}}
+			dirs := map[parser.AgentType][]string{parser.AgentQwenPaw: {localDir}}
+			remoteDirs := []string{remoteDir}
+			localDirs := []string{localDir}
+			if healthy {
+				goodDir := remappedRemotePath(root, "/claude")
+				good := filepath.Join(goodDir, "project", "healthy.jsonl")
+				require.NoError(t, os.MkdirAll(filepath.Dir(good), 0o755))
+				require.NoError(t, os.WriteFile(good, []byte(testjsonl.NewSessionBuilder().AddClaudeUserWithSessionID("2026-08-15T10:00:00Z", "hello", "healthy").String()), 0o644))
+				source := parser.SourceRef{Provider: parser.AgentClaude, Key: good, DisplayPath: good, FingerprintKey: good}
+				files = append(files, parser.DiscoveredFile{Path: good, Agent: parser.AgentClaude, ProviderSource: &source, ProviderProcess: true})
+				dirs[parser.AgentClaude] = []string{goodDir}
+				remoteDirs = append(remoteDirs, "/claude")
+				localDirs = append(localDirs, goodDir)
+			}
+			layout := importLayout{engineDirs: dirs, paths: remotePathMap{host: "remote", root: root, remoteDirs: remoteDirs, localDirs: localDirs}}
+			pending := &PreparedDeltaImport{database: database, layout: layout, config: importEngineConfig("remote", nil, layout), plan: syncpkg.ChangedPathPlan{Files: files}, apply: database.ApplyRemoteSkippedFileChanges}
+			stats, err := pending.Execute(t.Context())
+			if healthy {
+				require.NoError(t, err)
+				require.Equal(t, SkippedFiles{Count: 1, Paths: []string{"/sessions/default/sessions/broken.json"}}, stats.SkippedFiles)
+			} else {
+				require.Error(t, err)
+				require.Zero(t, stats.SkippedFiles.Count)
+			}
+			require.Equal(t, JournalProcessingFailures, stats.JournalOutcome)
+		})
+	}
+}

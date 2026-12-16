@@ -70,13 +70,15 @@ type SyncResult struct {
 // produced at least one session — used by ResyncAll to compare
 // against Failed on the same unit.
 type SyncStats struct {
-	TotalSessions     int `json:"total_sessions"`
-	Synced            int `json:"synced"`
-	Skipped           int `json:"skipped"`
-	Failed            int `json:"failed"`
-	fileFailures      int
-	fileRetryPaths    []string
-	fileRetryOverflow bool
+	TotalSessions      int `json:"total_sessions"`
+	Synced             int `json:"synced"`
+	Skipped            int `json:"skipped"`
+	Failed             int `json:"failed"`
+	fileFailures       int
+	unreadableFailures int
+	cachedFailureSkips int
+	fileRetryPaths     []string
+	fileRetryOverflow  bool
 	// Deferred counts provider results retained for a later retry. It is
 	// run-local completion state, not a durable or API field.
 	Deferred       int      `json:"-"`
@@ -508,6 +510,14 @@ func (s *SyncStats) RecordLinksUpdated(n int) {
 // RecordFailed increments the hard-failure counter.
 func (s *SyncStats) RecordFailed() {
 	s.Failed++
+}
+
+func (s *SyncStats) OnlyUnreadableFileFailures() bool {
+	return s.Failed > 0 && s.Failed == s.unreadableFailures
+}
+
+func (s *SyncStats) ConfirmedFiles() int {
+	return s.Synced + s.TitlesUpdated + s.Skipped - s.cachedFailureSkips
 }
 
 // OnlyFileFailures reports whether every failure can be retried as a file.

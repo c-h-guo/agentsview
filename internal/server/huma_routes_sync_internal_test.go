@@ -3038,15 +3038,17 @@ func TestUsageRefreshValidationPrecedesStartupGate(t *testing.T) {
 func TestSyncStatusRemoteHosts(t *testing.T) {
 	f := newSyncRouteFixture(t, withRemoteHosts(config.RemoteHost{Host: "alpha"}, config.RemoteHost{Host: "beta"}, config.RemoteHost{Host: "alpha"}, config.RemoteHost{Host: ""}))
 	last := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	require.NoError(t, f.db.RecordRemoteSyncOutcome(t.Context(), "alpha", last, ""))
-	require.NoError(t, f.db.RecordRemoteSyncOutcome(t.Context(), "alpha", last, "failed"))
-	require.NoError(t, f.db.RecordRemoteSyncOutcome(t.Context(), "removed", last, "failed"))
+	require.NoError(t, f.db.RecordRemoteSyncOutcome(t.Context(), "alpha", last, "", nil))
+	require.NoError(t, f.db.RecordRemoteSyncOutcome(t.Context(), "alpha", last, "failed", nil))
+	require.NoError(t, f.db.RecordRemoteSyncOutcome(t.Context(), "removed", last, "failed", nil))
+	skipped := &db.RemoteSkippedFiles{Count: 1, Paths: []string{"/sessions/bad.json"}}
+	require.NoError(t, f.db.RecordRemoteSyncOutcome(t.Context(), "beta", last, "", skipped))
 	response := httptest.NewRecorder()
 	f.handler.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1:0/api/v1/sync/status", nil))
 	require.Equal(t, http.StatusOK, response.Code)
 	var status syncStatusResponse
 	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &status))
-	require.Equal(t, []remoteHostStatus{{Host: "alpha", LastSync: last.Format(time.RFC3339), LastError: "failed"}, {Host: "beta"}}, status.RemoteHosts)
+	require.Equal(t, []remoteHostStatus{{Host: "alpha", LastSync: last.Format(time.RFC3339), LastError: "failed"}, {Host: "beta", LastSync: last.Format(time.RFC3339), SkippedFiles: skipped}}, status.RemoteHosts)
 
 	for _, tc := range []struct {
 		name  string

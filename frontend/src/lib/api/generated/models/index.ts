@@ -118,6 +118,7 @@ export * from "./dbRecentEdit.ts";
 export * from "./dbRecentEditFile.ts";
 export * from "./dbRecentEditsResult.ts";
 export * from "./dbRemoteOriginSessionIdentity.ts";
+export * from "./dbRemoteSkippedFiles.ts";
 export * from "./dbScopedDistribution.ts";
 export * from "./dbScopedDistributionPair.ts";
 export * from "./dbSearchResult.ts";

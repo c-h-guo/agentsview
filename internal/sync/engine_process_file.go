@@ -37,6 +37,7 @@ type sourceMissingMember struct {
 }
 
 type processResult struct {
+	unreadable      bool
 	fullParseReason string
 	// sourceBytes is the byte estimate used for the retention lease and pending
 	// write batch cap. Appends use bytes parsed; full parses and split reparses
@@ -1442,6 +1443,7 @@ func (e *Engine) processProviderFile(
 		}, admission.admit)
 	}
 	if err != nil && admission.validationErr == nil {
+		unreadable := !parser.IsScratchCacheError(err) && (stagedSink == nil || stagedSink.Err() == nil)
 		if stagedSink != nil {
 			stagedSink.Close()
 		}
@@ -1457,9 +1459,11 @@ func (e *Engine) processProviderFile(
 			)
 			if reconcileErr != nil {
 				err = errors.Join(err, reconcileErr)
+				unreadable = false
 			}
 			return markSourceFailure(file, processResult{
 				err:              err,
+				unreadable:       unreadable,
 				sourceCwdChanged: cwdChanged,
 				mtime:            fingerprint.MTimeNS,
 				cacheSkip:        cacheSkip,
@@ -1470,6 +1474,7 @@ func (e *Engine) processProviderFile(
 		}
 		return markSourceFailure(file, processResult{
 			err:            err,
+			unreadable:     unreadable,
 			mtime:          fingerprint.MTimeNS,
 			cacheSkip:      cacheSkip,
 			cacheKey:       cacheKey,
@@ -1485,6 +1490,7 @@ func (e *Engine) processProviderFile(
 		validationErr = validateProviderOutcome(provider.Definition(), source, fingerprint, outcome)
 	}
 	if validationErr != nil {
+		unreadable := !parser.IsScratchCacheError(validationErr) && (stagedSink == nil || stagedSink.Err() == nil)
 		if stagedSink != nil {
 			stagedSink.Close()
 		}
@@ -1493,6 +1499,7 @@ func (e *Engine) processProviderFile(
 		}
 		return markSourceFailure(file, processResult{
 			err:            validationErr,
+			unreadable:     unreadable,
 			mtime:          fingerprint.MTimeNS,
 			cacheSkip:      cacheSkip,
 			cacheKey:       cacheKey,

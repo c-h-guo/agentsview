@@ -32849,6 +32849,18 @@ func (d DBRemoteOriginSessionIdentity) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(d))
 }
 
+type DBRemoteSkippedFiles struct {
+	// Count Number of skipped files
+	Count int64 `json:"count"`
+
+	// Paths Paths of skipped files
+	Paths []string `json:"paths" validate:"required"`
+}
+
+func (d DBRemoteSkippedFiles) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(d))
+}
+
 type DBScopedDistribution struct {
 	Buckets []DBDistributionBucketV1 `json:"buckets" validate:"required"`
 	Mean    float64                  `json:"mean"`
@@ -34925,13 +34937,34 @@ type RecallScoreBreakdown struct {
 }
 
 type RemoteHostStatus struct {
-	Host      string `json:"host" validate:"required"`
-	LastError string `json:"last_error" validate:"required"`
-	LastSync  string `json:"last_sync" validate:"required"`
+	Host         string                `json:"host" validate:"required"`
+	LastError    string                `json:"last_error" validate:"required"`
+	LastSync     string                `json:"last_sync" validate:"required"`
+	SkippedFiles *DBRemoteSkippedFiles `json:"skipped_files,omitempty"`
 }
 
 func (r RemoteHostStatus) Validate() error {
-	return runtime.ConvertValidatorError(typesValidator.Struct(r))
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(r.Host, "required"); err != nil {
+		errors = errors.Append("Host", err)
+	}
+	if err := typesValidator.Var(r.LastError, "required"); err != nil {
+		errors = errors.Append("LastError", err)
+	}
+	if err := typesValidator.Var(r.LastSync, "required"); err != nil {
+		errors = errors.Append("LastSync", err)
+	}
+	if r.SkippedFiles != nil {
+		if v, ok := any(r.SkippedFiles).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("SkippedFiles", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type RemoteSyncFailure struct {

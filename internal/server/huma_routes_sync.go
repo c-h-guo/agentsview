@@ -41,9 +41,10 @@ func syncEventDescription(op *huma.Operation) {
 }
 
 type remoteHostStatus struct {
-	Host      string `json:"host"`
-	LastSync  string `json:"last_sync"`
-	LastError string `json:"last_error"`
+	Host         string                 `json:"host"`
+	LastSync     string                 `json:"last_sync"`
+	LastError    string                 `json:"last_error"`
+	SkippedFiles *db.RemoteSkippedFiles `json:"skipped_files,omitempty"`
 }
 
 type syncStatusResponse struct {
@@ -223,7 +224,7 @@ func (s *Server) humaSyncStatus(
 			}
 			seen[host.Host] = true
 			status := statuses[host.Host]
-			remoteHosts = append(remoteHosts, remoteHostStatus{Host: host.Host, LastSync: status.LastSync, LastError: status.LastError})
+			remoteHosts = append(remoteHosts, remoteHostStatus{Host: host.Host, LastSync: status.LastSync, LastError: status.LastError, SkippedFiles: status.Skipped})
 		}
 	}
 	engine := s.syncStatusEngine()

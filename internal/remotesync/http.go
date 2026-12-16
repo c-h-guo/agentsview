@@ -86,7 +86,7 @@ func (e *PreparedCleanupError) RetryCleanup() error {
 }
 
 func (hs RemoteSync) Run(ctx context.Context) (stats SyncStats, err error) {
-	defer func() { hs.recordOutcome(ctx, err) }()
+	defer func() { hs.recordOutcome(ctx, stats, err) }()
 	prepare := hs.Prepare
 	if hs.runPrepare != nil {
 		prepare = hs.runPrepare
@@ -114,7 +114,7 @@ func (hs RemoteSync) Run(ctx context.Context) (stats SyncStats, err error) {
 	return prepared.ImportActive(ctx)
 }
 
-func (hs RemoteSync) recordOutcome(ctx context.Context, err error) {
+func (hs RemoteSync) recordOutcome(ctx context.Context, stats SyncStats, err error) {
 	if hs.DB == nil || hs.DB.ReadOnly() || ((errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled)) && len(cleanupRetriers(err)) == 0) {
 		return
 	}
@@ -122,11 +122,17 @@ func (hs RemoteSync) recordOutcome(ctx context.Context, err error) {
 	if err != nil {
 		summary = FailureSummary(err)
 	}
+	var skipped *db.RemoteSkippedFiles
+	if err == nil && stats.SkippedFiles.Count > 0 {
+		files := stats.SkippedFiles
+		skipped = &db.RemoteSkippedFiles{Count: files.Count, Paths: files.Paths}
+		log.Printf("remote sync %s: %d files skipped", hs.Host, files.Count)
+	}
 	// The write turn bounds the lock wait after the pass ends.
 	if recordErr := serialize(context.WithoutCancel(ctx), func() error {
 		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		return hs.DB.RecordRemoteSyncOutcome(writeCtx, hs.Host, time.Now(), summary)
+		return hs.DB.RecordRemoteSyncOutcome(writeCtx, hs.Host, time.Now(), summary, skipped)
 	}); recordErr != nil {
 		log.Printf("remote sync status for %s: %v", hs.Host, recordErr)
 	}

@@ -124,7 +124,7 @@ func TestRemoteOutcomeWaitsForMaintenance(t *testing.T) {
 		return func() {}, nil
 	})
 	done := make(chan struct{})
-	go func() { host.recordOutcome(ctx, errors.New("remote unavailable")); close(done) }()
+	go func() { host.recordOutcome(ctx, SyncStats{}, errors.New("remote unavailable")); close(done) }()
 	select {
 	case <-waiting:
 	case <-time.After(10 * time.Second):

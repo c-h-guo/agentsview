@@ -6768,6 +6768,8 @@ func mergeReconciliationSyncStats(dst *SyncStats, src SyncStats) {
 	dst.Skipped += src.Skipped
 	dst.Failed += src.Failed
 	dst.fileFailures += src.fileFailures
+	dst.unreadableFailures += src.unreadableFailures
+	dst.cachedFailureSkips += src.cachedFailureSkips
 	if src.fileRetryOverflow {
 		dst.fileRetryOverflow = true
 		dst.fileRetryPaths = nil
@@ -9553,6 +9555,9 @@ func (e *Engine) collectAndBatchWithOptions(
 			stats.RecordFailed()
 			if !isS3SourcePath(r.path) {
 				stats.fileFailures++
+				if r.unreadable {
+					stats.unreadableFailures++
+				}
 				stats.retainFailedPath(r.path)
 			}
 			if tracker := reconciliationBaselineTrackerFor(ctx); tracker != nil {
@@ -9621,6 +9626,9 @@ func (e *Engine) collectAndBatchWithOptions(
 				e.cacheSkip(r.skipCacheKey(), r.mtime, r.sourceFingerprint)
 			}
 			stats.RecordSkip()
+			if r.cachedFailure {
+				stats.cachedFailureSkips++
+			}
 			e.noteSQLiteContainerResult(r.containerResultPath(), !proofWithheld)
 			if !proofWithheld && !r.suppressPresenceSweep {
 				admitted, exactOwnerships, err := e.skippedSourceAllowsCwdFilter(ctx, r)

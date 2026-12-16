@@ -130,7 +130,7 @@ func prepareRemoteSyncsWithUnavailable(
 		}
 		lockPath, err := canonicalMirrorLockPath(MirrorDir(hs.DataDir, hs.Host))
 		if err != nil {
-			hs.recordOutcome(ctx, err)
+			hs.recordOutcome(ctx, SyncStats{}, err)
 			return nil, nil, &HostError{
 				Host: hs.Host, Operation: "resolve mirror lock", Err: err,
 			}
@@ -140,7 +140,7 @@ func prepareRemoteSyncsWithUnavailable(
 				"%w: hosts %q and %q use %q",
 				ErrDuplicateMirrorLock, previous.Host, hs.Host, lockPath,
 			)
-			hs.recordOutcome(ctx, cause)
+			hs.recordOutcome(ctx, SyncStats{}, cause)
 			return nil, nil, &HostError{
 				Host: hs.Host, Operation: "resolve mirror lock", Err: cause,
 			}
@@ -233,7 +233,7 @@ func prepareRemoteSyncsWithUnavailable(
 				if cleanup, ok := errors.AsType[*PreparedCleanupError](cleanupErr); ok {
 					cleanup.primary = err
 				}
-				hs.recordOutcome(ctx, cleanupErr)
+				hs.recordOutcome(ctx, SyncStats{}, cleanupErr)
 			}
 		}
 		result := preparationResult{source: source}
@@ -251,7 +251,7 @@ func prepareRemoteSyncsWithUnavailable(
 				failureMu.Unlock()
 			}
 			if !canceled || len(cleanupRetriers(err)) > 0 {
-				hs.recordOutcome(ctx, err)
+				hs.recordOutcome(ctx, SyncStats{}, err)
 			}
 		}
 		if hs.Lifecycle != nil && hs.Lifecycle.PrepareFinished != nil {
@@ -364,7 +364,7 @@ func (p *PreparedRemoteSyncs) BorrowRebuildOptions(ctx context.Context) (
 		}
 		contributor, err := source.RebuildContributor(ctx)
 		if err != nil {
-			source.sync.recordOutcome(ctx, err)
+			source.sync.recordOutcome(ctx, SyncStats{}, err)
 			return syncpkg.RebuildOptions{}, nil, &HostError{
 				Host: source.sync.Host, Operation: "build rebuild contributor", Err: err,
 			}
@@ -794,7 +794,7 @@ func (p *PreparedRemote) RebuildContributor(
 			} else {
 				outcome = err
 			}
-			p.sync.recordOutcome(ctx, err)
+			p.sync.recordOutcome(ctx, SyncStats{}, err)
 		}
 		if outcome != nil {
 			p.recordRebuildOutcome(outcome)

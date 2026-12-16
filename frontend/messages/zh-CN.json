@@ -106,6 +106,19 @@
   "status_bar_writes_paused": "存档更改已暂停。",
   "status_bar_archive_rebuilding": "存档结果可能已过时。重建完成前，修改操作已暂停。",
   "status_bar_archive_stale_rebuild": "存档结果可能已过时。点击以重建。",
+  "status_bar_files_skipped": "已跳过文件",
+  "status_bar_remote_sync_skipped_more": "另有 {count} 个",
+  "status_bar_remote_sync_skipped": "{host}：{time}同步，{detail}",
+  "status_bar_files_skipped_count": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural", "local countNumber = count: number"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "已跳过 {countNumber} 个文件",
+        "countPlural=other": "已跳过 {countNumber} 个文件"
+      }
+    }
+  ],
   "status_bar_remote_sync_failed": "{host}：{reason}，上次同步于 {time}",
   "status_bar_remote_sync_failed_never": "{host}：{reason}，从未同步",
   "status_bar_sync_failed": "同步失败",

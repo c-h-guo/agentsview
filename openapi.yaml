@@ -2968,6 +2968,22 @@ components:
         - session_id
         - project
       type: object
+    DbRemoteSkippedFiles:
+      additionalProperties: false
+      properties:
+        count:
+          description: Number of skipped files
+          format: int64
+          type: integer
+        paths:
+          description: Paths of skipped files
+          items:
+            type: string
+          type: array
+      required:
+        - count
+        - paths
+      type: object
     DbScopedDistribution:
       additionalProperties: false
       properties:
@@ -7457,6 +7473,8 @@ components:
           type: string
         last_sync:
           type: string
+        skipped_files:
+          $ref: "#/components/schemas/DbRemoteSkippedFiles"
       required:
         - host
         - last_sync

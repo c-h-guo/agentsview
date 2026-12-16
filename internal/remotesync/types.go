@@ -17,7 +17,13 @@ import (
 )
 
 //nolint:recvcheck // Value encoding and pointer decoding intentionally implement distinct interfaces.
+type SkippedFiles struct {
+	Count int      `json:"count"`
+	Paths []string `json:"paths"`
+}
+
 type SyncStats struct {
+	SkippedFiles         SkippedFiles     `json:"skipped_files,omitzero"`
 	SessionsSynced       int              `json:"sessions_synced"`
 	SessionsTotal        int              `json:"sessions_total"`
 	Skipped              int              `json:"skipped"`

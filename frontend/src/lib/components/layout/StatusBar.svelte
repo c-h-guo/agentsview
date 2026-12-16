@@ -83,11 +83,13 @@
   let failedRemoteHosts = $derived.by(() => {
     // eslint-disable-next-line @typescript-eslint/no-unused-expressions -- refresh relative times
     relativeTimeTick;
-    return sync.remoteHosts.filter((host) => host.last_error).map((host) => ({
+    return sync.remoteHosts.filter((host) => host.last_error || (host.skipped_files?.count ?? 0) > 0).map((host) => ({
       ...host,
-      text: host.last_sync
-        ? m.status_bar_remote_sync_failed({ host: host.host, reason: host.last_error, time: formatRelativeTime(host.last_sync) })
-        : m.status_bar_remote_sync_failed_never({ host: host.host, reason: host.last_error }),
+      text: host.last_error
+        ? (host.last_sync
+          ? m.status_bar_remote_sync_failed({ host: host.host, reason: host.last_error, time: formatRelativeTime(host.last_sync) })
+          : m.status_bar_remote_sync_failed_never({ host: host.host, reason: host.last_error }))
+        : m.status_bar_remote_sync_skipped({ host: host.host, time: formatRelativeTime(host.last_sync), detail: m.status_bar_files_skipped_count({ count: host.skipped_files?.count ?? 0 }) }),
     }));
   });
 
@@ -327,9 +329,9 @@
         aria-controls={openRemote?.host === host.host ? REMOTE_PANEL_ID : undefined}
         onclick={() => (openRemoteHost = openRemoteHost === host.host ? null : host.host)}
       >
-        <span class="sync-error remote-sync-label">{m.status_bar_sync_failed()}</span>
+        <span class:sync-error={!!host.last_error} class:archive-warn={!host.last_error} class="remote-sync-label">{host.last_error ? m.status_bar_sync_failed() : m.status_bar_files_skipped()}</span>
         <span class="sep remote-sync-label">&middot;</span>
-        <span class="sync-error remote-sync-error">{host.text}</span>
+        <span class:sync-error={!!host.last_error} class:archive-warn={!host.last_error} class="remote-sync-error">{host.text}</span>
       </button>
     {/each}
     {#if openRemote}
@@ -341,7 +343,19 @@
         style={remotePanelStyle}
         bind:this={remotePanelEl}
       >
-        <span>{openRemote.text}</span>
+        {#if openRemote.last_error}
+          <span>{openRemote.text}</span>
+        {:else if openRemote.skipped_files}
+          <span>{m.status_bar_files_skipped_count({ count: openRemote.skipped_files.count })}</span>
+          {#if openRemote.skipped_files.paths.length}
+            <ul class="remote-sync-paths">
+              {#each openRemote.skipped_files.paths as path, index (index)}<li>{path}</li>{/each}
+            </ul>
+          {/if}
+          {#if openRemote.skipped_files.count > openRemote.skipped_files.paths.length}
+            <span>{m.status_bar_remote_sync_skipped_more({ count: openRemote.skipped_files.count - openRemote.skipped_files.paths.length })}</span>
+          {/if}
+        {/if}
       </div>
     {/if}
     {#if progressText}
@@ -433,6 +447,17 @@
     box-shadow: inset 0 -1px var(--accent-red);
   }
 
+  /* A skipped-files host is a warning, not a failure: its hover line and
+     text use the amber ink, which stays readable on the light bar where
+     plain orange is about 2.4:1. */
+  .remote-sync-trigger:has(.archive-warn):hover {
+    box-shadow: inset 0 -1px var(--accent-orange-ink);
+  }
+
+  .remote-sync-trigger .archive-warn {
+    color: var(--accent-orange-ink);
+  }
+
   .remote-sync-label {
     display: none;
   }
@@ -462,6 +487,14 @@
     line-height: 1.45;
     white-space: normal;
     overflow-wrap: anywhere;
+  }
+
+  .remote-sync-paths {
+    margin: var(--space-2) 0 0;
+    padding: 0;
+    list-style: none;
+    font-family: var(--font-mono);
+    font-size: var(--font-size-xs);
   }
 
   .remote-sync-error {

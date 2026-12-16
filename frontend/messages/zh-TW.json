@@ -106,6 +106,19 @@
   "status_bar_writes_paused": "封存資料的變更已暫停。",
   "status_bar_archive_rebuilding": "封存資料結果可能已過時。重建完成前，變更操作已暫停。",
   "status_bar_archive_stale_rebuild": "封存資料結果可能已過時。按一下以重建。",
+  "status_bar_files_skipped": "已略過檔案",
+  "status_bar_remote_sync_skipped_more": "另有 {count} 個",
+  "status_bar_remote_sync_skipped": "{host}：{time}同步，{detail}",
+  "status_bar_files_skipped_count": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural", "local countNumber = count: number"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "已略過 {countNumber} 個檔案",
+        "countPlural=other": "已略過 {countNumber} 個檔案"
+      }
+    }
+  ],
   "status_bar_remote_sync_failed": "{host}：{reason}，上次同步於 {time}",
   "status_bar_remote_sync_failed_never": "{host}：{reason}，從未同步",
   "status_bar_sync_failed": "同步失敗",

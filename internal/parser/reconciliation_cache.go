@@ -6,6 +6,22 @@ import (
 	"sync"
 )
 
+type ScratchCacheError struct{ Err error }
+
+func (e *ScratchCacheError) Error() string { return e.Err.Error() }
+func (e *ScratchCacheError) Unwrap() error { return e.Err }
+func IsScratchCacheError(err error) bool {
+	_, ok := errors.AsType[*ScratchCacheError](err)
+	return ok
+}
+
+func scratchCacheError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &ScratchCacheError{Err: err}
+}
+
 type reconciliationCache struct {
 	index *discoveryDiskMap
 	onces sync.Map
@@ -41,7 +57,7 @@ func ResetReconciliationCache(ctx context.Context) {
 	_, err := cache.index.db.ExecContext(ctx, `DELETE FROM entries`)
 	if err != nil {
 		// Do not serve stale entries if clearing the index fails.
-		cache.index.queryError = err
+		cache.index.queryError = scratchCacheError(err)
 	}
 	cache.onces.Clear()
 }
@@ -51,7 +67,7 @@ func reconciliationCachePut(ctx context.Context, key, value string) error {
 	if cache == nil {
 		return nil
 	}
-	return cache.index.put(ctx, key, value, true)
+	return scratchCacheError(cache.index.put(ctx, key, value, true))
 }
 
 func reconciliationCacheAvailable(ctx context.Context) bool {
@@ -64,7 +80,8 @@ func reconciliationCacheGet(ctx context.Context, key string) (string, bool, erro
 	if cache == nil {
 		return "", false, nil
 	}
-	return cache.index.get(ctx, key)
+	value, ok, err := cache.index.get(ctx, key)
+	return value, ok, scratchCacheError(err)
 }
 
 // reconciliationCacheOnce runs fn at most once per key for the lifetime of
@@ -89,13 +106,13 @@ func reconciliationCacheAppend(ctx context.Context, key, value string) error {
 	if cache == nil {
 		return nil
 	}
-	return cache.index.append(ctx, key, value)
+	return scratchCacheError(cache.index.append(ctx, key, value))
 }
 
 func reconciliationCacheAddInt(ctx context.Context, key string) (int, error) {
 	cache, _ := ctx.Value(reconciliationCacheContextKey{}).(*reconciliationCache)
 	if cache == nil {
-		return 0, errors.New("reconciliation cache unavailable")
+		return 0, scratchCacheError(errors.New("reconciliation cache unavailable"))
 	}
 	var next int
 	err := cache.index.db.QueryRowContext(ctx, `
@@ -104,5 +121,5 @@ func reconciliationCacheAddInt(ctx context.Context, key string) (int, error) {
 		SET value = CAST(value AS INTEGER) + 1
 		RETURNING CAST(value AS INTEGER)
 	`, key).Scan(&next)
-	return next - 1, err
+	return next - 1, scratchCacheError(err)
 }

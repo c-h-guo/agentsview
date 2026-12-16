@@ -106,6 +106,19 @@
   "status_bar_writes_paused": "Archive changes are paused.",
   "status_bar_archive_rebuilding": "Some session results may be out of date. Changes are paused until rebuilding finishes.",
   "status_bar_archive_stale_rebuild": "Some session results may be out of date. Click to rebuild.",
+  "status_bar_files_skipped": "Files skipped",
+  "status_bar_remote_sync_skipped_more": "and {count} more",
+  "status_bar_remote_sync_skipped": "{host}: synced {time}, {detail}",
+  "status_bar_files_skipped_count": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural", "local countNumber = count: number"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countNumber} file skipped",
+        "countPlural=other": "{countNumber} files skipped"
+      }
+    }
+  ],
   "status_bar_remote_sync_failed": "{host}: {reason}, last synced {time}",
   "status_bar_remote_sync_failed_never": "{host}: {reason}, never synced",
   "status_bar_sync_failed": "Sync failed",

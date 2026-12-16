@@ -106,6 +106,19 @@
   "status_bar_writes_paused": "アーカイブの変更は一時停止中です。",
   "status_bar_archive_rebuilding": "アーカイブの結果が古い可能性があります。再構築が完了するまで変更は一時停止されています。",
   "status_bar_archive_stale_rebuild": "アーカイブの結果が古い可能性があります。クリックして再構築します。",
+  "status_bar_files_skipped": "スキップしたファイル",
+  "status_bar_remote_sync_skipped_more": "他 {count} 件",
+  "status_bar_remote_sync_skipped": "{host}: {time}に同期、{detail}",
+  "status_bar_files_skipped_count": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural", "local countNumber = count: number"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countNumber} 件のファイルをスキップ",
+        "countPlural=other": "{countNumber} 件のファイルをスキップ"
+      }
+    }
+  ],
   "status_bar_remote_sync_failed": "{host}: {reason}、最終同期 {time}",
   "status_bar_remote_sync_failed_never": "{host}: {reason}、未同期",
   "status_bar_sync_failed": "同期に失敗しました",

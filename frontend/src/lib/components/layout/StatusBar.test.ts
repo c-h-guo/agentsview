@@ -5,6 +5,7 @@ import { mount, tick, unmount } from "svelte";
 import StatusBar from "./StatusBar.svelte";
 import { sync } from "../../stores/sync.svelte.js";
 import { formatTimestamp } from "../../utils/format.js";
+import { setLocale } from "../../paraglide/runtime.js";
 import { ApiError, setServerUrl } from "../../api/runtime.js";
 
 const { getCodexCloudStatus } = vi.hoisted(() => ({
@@ -88,6 +89,38 @@ describe("StatusBar", () => {
     await tick();
     expect(document.querySelector(".remote-sync-detail")).toBeNull();
     await unmount(component);
+  });
+
+  it("shows skipped files and opens their details", async () => {
+    sync.remoteHosts = [{ host: "alpha", last_error: "", last_sync: "2026-04-08T04:59:00Z", skipped_files: { count: 2, paths: ["/sessions/a.jsonl", "/sessions/b.jsonl"] } }];
+    const component = mount(StatusBar, { target: document.body });
+    await tick();
+    const trigger = document.querySelector<HTMLButtonElement>(".remote-sync-trigger")!;
+    expect(trigger.textContent).toContain("alpha: synced");
+    expect(trigger.textContent).toContain("2 files skipped");
+    expect(trigger.querySelector(".archive-warn")).not.toBeNull();
+    trigger.click();
+    await tick();
+    const detail = document.getElementById(trigger.getAttribute("aria-controls")!)!;
+    expect(detail.textContent).toContain("2 files skipped");
+    expect([...detail.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["/sessions/a.jsonl", "/sessions/b.jsonl"]);
+    await unmount(component);
+  });
+
+  it("shows the omitted path count in French", async () => {
+    await setLocale("fr", { reload: false });
+    sync.remoteHosts = [{ host: "alpha", last_error: "", last_sync: "2026-04-08T04:59:00Z", skipped_files: { count: 300, paths: [] } }];
+    const component = mount(StatusBar, { target: document.body });
+    try {
+      await tick();
+      const trigger = document.querySelector<HTMLButtonElement>(".remote-sync-trigger")!;
+      trigger.click();
+      await tick();
+      expect(document.getElementById(trigger.getAttribute("aria-controls")!)!.textContent).toContain("et 300 de plus");
+    } finally {
+      await unmount(component);
+      await setLocale("en", { reload: false });
+    }
   });
 
   it("pauses Codex Cloud polling while hidden and resumes when visible", async () => {

@@ -9,6 +9,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
 
@@ -67,11 +68,24 @@ func (im Importer) ImportExtracted(
 		return stats, err
 	}
 	if im.RequireComplete {
-		if err := requireCompleteProcessing(engineStats); err != nil {
+		if skipped, ok := partialImport(engineStats, layout.paths); ok {
+			stats.SkippedFiles = skipped
+		} else if err := requireCompleteProcessing(engineStats); err != nil {
 			return stats, err
 		}
 	}
 	return stats, nil
+}
+
+func partialImport(stats syncpkg.SyncStats, paths remotePathMap) (SkippedFiles, bool) {
+	if stats.Aborted || stats.Deferred != 0 || !stats.OnlyUnreadableFileFailures() || stats.ConfirmedFiles() == 0 {
+		return SkippedFiles{}, false
+	}
+	skipped := SkippedFiles{Count: stats.Failed, Paths: []string{}}
+	for _, path := range stats.FileRetryBatch().Paths {
+		skipped.Paths = append(skipped.Paths, stringutil.SanitizeUTF8(strings.TrimPrefix(paths.pathRewriter()(path), paths.host+":")))
+	}
+	return skipped, true
 }
 
 func requireCompleteProcessing(stats syncpkg.SyncStats) error {

@@ -328,11 +328,21 @@ func (pending *PreparedDeltaImport) Execute(
 		return stats, err
 	}
 	stats.CachePersistDuration += time.Since(cachePersistStart)
+	partial := false
+	if ctx.Err() == nil && (processErr == nil || changedResult.IncompleteOnly) {
+		if skipped, ok := partialImport(engineStats, pending.layout.paths); ok {
+			stats.SkippedFiles = skipped
+			processErr = nil
+			partial = true
+		}
+	}
 	switch {
 	case ctx.Err() != nil:
 		stats.JournalOutcome = JournalCancelled
 		processErr = ctx.Err()
 	case processErr != nil:
+		stats.JournalOutcome = JournalProcessingFailures
+	case partial:
 		stats.JournalOutcome = JournalProcessingFailures
 	case deltaImportOutcome(engineStats) != JournalRetired:
 		stats.JournalOutcome = deltaImportOutcome(engineStats)
