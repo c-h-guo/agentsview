@@ -686,6 +686,9 @@ func (p *PreparedRemote) ImportActive(ctx context.Context) (result SyncStats, re
 		stats.SkippedFiles = p.unreadable
 	}
 	if err != nil || !stats.ProcessingComplete() {
+		if err == nil && ctx.Err() == nil {
+			p.applyActiveOriginMetadata(ctx, &stats, false)
+		}
 		p.reportDeltaImport(stats)
 		return stats, err
 	}

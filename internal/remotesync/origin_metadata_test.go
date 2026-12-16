@@ -241,6 +241,64 @@ func TestRemoteSyncOriginMetadataHTTPWorktreeCatchUpAndUpdates(t *testing.T) {
 	assert.Equal(t, export.WorktreeLinked, colSnaps2["devbox~sess-2"].WorktreeRelationship)
 }
 
+func TestRemoteSyncPartialImportAppliesOriginMetadataAndRetries(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	claudeRoot := filepath.Join(root, "claude")
+	qwenRoot := filepath.Join(root, "qwen")
+	projectDir := filepath.Join(claudeRoot, "project")
+	qwenSessions := filepath.Join(qwenRoot, "default", "sessions")
+	require.NoError(t, os.MkdirAll(projectDir, 0o755))
+	require.NoError(t, os.MkdirAll(qwenSessions, 0o755))
+	writeSession := func(id string) {
+		t.Helper()
+		body := testjsonl.NewSessionBuilder().AddClaudeUserWithSessionID("2026-08-15T10:00:00Z", "hello", id).String()
+		require.NoError(t, os.WriteFile(filepath.Join(projectDir, id+".jsonl"), []byte(body), 0o644))
+	}
+	writeSession("first")
+	sourceDB := dbtest.OpenTestDBAt(t, filepath.Join(root, "source", "sessions.db"))
+	dirs := map[parser.AgentType][]string{parser.AgentClaude: {claudeRoot}, parser.AgentQwenPaw: {qwenRoot}}
+	engine := syncpkg.NewEngine(ctx, sourceDB, syncpkg.EngineConfig{AgentDirs: dirs, Machine: "local"})
+	require.Zero(t, engine.SyncAll(ctx, nil).Failed)
+	engine.Close()
+	srv := server.New(config.Config{AgentDirs: dirs, AuthToken: "token", RequireAuth: true, LocalMachineName: "local"}, sourceDB, nil)
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	collectorDir := filepath.Join(root, "collector")
+	collector := dbtest.OpenTestDBAt(t, filepath.Join(collectorDir, "sessions.db"))
+	hs := remotesync.RemoteSync{Host: "devbox", Source: remotesync.HTTPSource{URL: ts.URL, Token: "token"}, DB: collector, DataDir: collectorDir}
+	_, err := hs.Run(ctx)
+	require.NoError(t, err)
+	cursor, err := collector.LoadRemoteOriginMetadataCursor(ctx, "devbox")
+	require.NoError(t, err)
+	require.Positive(t, cursor.Revision)
+
+	require.NoError(t, sourceDB.UpsertProjectIdentityObservationWithSnapshotProject(ctx, export.ProjectIdentityObservation{SessionID: "first", Project: "renamed", Machine: "local", GitRemote: "https://example.com/acme/renamed.git"}, "renamed"))
+	metadata, err := (remotesync.HTTPSource{URL: ts.URL, Token: "token"}).OriginMetadata(ctx, remotesync.OriginMetadataRequest{DatabaseID: cursor.DatabaseID, AfterRevision: cursor.Revision})
+	require.NoError(t, err)
+	require.NotEmpty(t, metadata.Sessions)
+	writeSession("second")
+	bad := filepath.Join(qwenSessions, "broken.json")
+	require.NoError(t, os.WriteFile(bad, []byte("invalid json"), 0o644))
+	stats, err := hs.Run(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, stats.SkippedFiles.Count)
+	require.True(t, stats.ChangedArchive())
+	session, err := collector.GetSession(ctx, "devbox~first")
+	require.NoError(t, err)
+	assert.Equal(t, "renamed", session.Project)
+	partialCursor, err := collector.LoadRemoteOriginMetadataCursor(ctx, "devbox")
+	require.NoError(t, err)
+	assert.Equal(t, cursor, partialCursor)
+
+	require.NoError(t, os.Remove(bad))
+	_, err = hs.Run(ctx)
+	require.NoError(t, err)
+	recoveredCursor, err := collector.LoadRemoteOriginMetadataCursor(ctx, "devbox")
+	require.NoError(t, err)
+	assert.Greater(t, recoveredCursor.Revision, cursor.Revision)
+}
+
 type flakyOriginSource struct {
 	remotesync.HTTPSource
 	failOrigin atomic.Bool
