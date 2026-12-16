@@ -217,6 +217,8 @@ type Emitter interface {
 // EngineConfig holds the configuration needed by the sync
 // engine, replacing per-agent positional parameters.
 type EngineConfig struct {
+	// UnreadableFile reports each file that failed with a permission error.
+	UnreadableFile func(string)
 	// ArchiveReparse permits only the verified materialized inputs supplied by
 	// rawderive.PrepareLocalSource. It is not exposed in runtime configuration.
 	ArchiveReparse bool
@@ -356,6 +358,7 @@ type EngineConfig struct {
 
 // Engine orchestrates session file discovery and sync.
 type Engine struct {
+	unreadableFile func(string)
 	sourceSyncErr  error
 	rebuildSources func(context.Context) (RebuildOptions, error)
 
@@ -877,6 +880,7 @@ func NewEngine(ctx context.Context,
 		stableSourceSnapshots:         cfg.StableSourceSnapshots,
 		idPrefix:                      cfg.IDPrefix,
 		archiveSessionPolicy:          cfg.ArchiveSessionPolicy,
+		unreadableFile:                cfg.UnreadableFile,
 		archiveWriteProvenance:        cfg.ArchiveWriteProvenance,
 		rebuildSources:                cfg.RebuildSources,
 		parserExclusionPolicy:         cfg.ParserExclusionPolicy,
@@ -9553,6 +9557,9 @@ func (e *Engine) collectAndBatchWithOptions(
 				stats.fileFailures++
 				if r.unreadable {
 					stats.unreadableFailures++
+					if e.unreadableFile != nil {
+						e.unreadableFile(r.path)
+					}
 				}
 				stats.retainFailedPath(r.path)
 			}

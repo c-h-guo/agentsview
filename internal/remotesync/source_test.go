@@ -170,6 +170,53 @@ func TestRemoteManifestUnreadableStatus(t *testing.T) {
 	assert.Zero(t, stats.SkippedFiles.Count)
 }
 
+func TestRemoteManifestAndImporterCountUnreadableOnce(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "project")
+	require.NoError(t, os.MkdirAll(project, 0o755))
+	good := filepath.Join(project, "good.jsonl")
+	bad := filepath.Join(project, "bad.jsonl")
+	other := filepath.Join(project, "other.jsonl")
+	content := []byte(testjsonl.NewSessionBuilder().AddClaudeUser("2024-01-01T00:00:00Z", "hello").String())
+	require.NoError(t, os.WriteFile(good, content, 0o644))
+	require.NoError(t, os.WriteFile(bad, content, 0o644))
+	require.NoError(t, os.WriteFile(other, content, 0o644))
+	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	source := unreadableManifestSource{dirSource: dirSource{targets: TargetSet{Dirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}}}, unreadable: bad}
+	hs := RemoteSync{Host: "devbox", DataDir: t.TempDir(), DB: database, Source: source.dirSource, Full: true}
+	_, err = hs.Run(t.Context())
+	require.NoError(t, err)
+	for _, path := range []string{bad, other} {
+		mirrored, mapErr := safeRemappedRemotePath(MirrorDir(hs.DataDir, hs.Host), path)
+		require.NoError(t, mapErr)
+		require.NoError(t, os.Chmod(mirrored, 0))
+		t.Cleanup(func() { _ = os.Chmod(mirrored, 0o600) })
+		if f, openErr := os.Open(mirrored); openErr == nil {
+			_ = f.Close()
+			t.Skip("file permissions are not enforced")
+		}
+	}
+	hs.Source = source
+	stats, err := hs.Run(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, 2, stats.Failed)
+	assert.Equal(t, 2, stats.SkippedFiles.Count)
+	assert.ElementsMatch(t, []string{bad, other}, stats.SkippedFiles.Paths)
+}
+
+func TestUnreadablePathsDeduplicatePastSampleLimit(t *testing.T) {
+	var prepared PreparedRemote
+	for i := range 300 {
+		prepared.addUnreadable(fmt.Sprintf("/sessions/%03d.jsonl", i))
+	}
+	prepared.addUnreadable("/sessions/299.jsonl")
+	prepared.addUnreadable("/sessions/300.jsonl")
+	assert.Equal(t, 301, prepared.unreadable.Count)
+	assert.Len(t, prepared.unreadable.Paths, 256)
+}
+
 // paddedSource lists the remote's files plus enough made-up new files that
 // the fetch list passes its memory limit and the journal's entry limit. It
 // records the paths of every delta archive request and can refuse them.

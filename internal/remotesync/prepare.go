@@ -466,6 +466,7 @@ type PreparedRemote struct {
 	originMetadataCursor      db.RemoteOriginMetadataCursor
 	originTargetDirs          string
 	unreadable                SkippedFiles
+	unreadableSeen            map[string]struct{}
 	unreadableLastPath        string
 	unreadablePathBytes       int
 	readableFiles             int
@@ -576,11 +577,7 @@ func (hs RemoteSync) prepare(
 		err := diff.add(entry)
 		if err == nil && entry.Unreadable && prepared.unreadableLastPath != entry.Path {
 			prepared.unreadableLastPath = entry.Path
-			prepared.unreadable.Count++
-			if len(prepared.unreadable.Paths) < 256 && prepared.unreadablePathBytes+len(entry.Path) <= 64*1024 {
-				prepared.unreadable.Paths = append(prepared.unreadable.Paths, stringutil.SanitizeUTF8(entry.Path))
-				prepared.unreadablePathBytes += len(entry.Path)
-			}
+			prepared.addUnreadable(entry.Path)
 		}
 		if err == nil && !entry.Unreadable {
 			prepared.readableFiles++
@@ -636,6 +633,22 @@ func (p *PreparedRemote) Targets() TargetSet { return p.targets }
 // UnreadableFiles returns a count and bounded path sample from the manifest.
 func (p *PreparedRemote) UnreadableFiles() SkippedFiles { return p.unreadable }
 
+func (p *PreparedRemote) addUnreadable(path string) {
+	if p.unreadableSeen == nil {
+		p.unreadableSeen = make(map[string]struct{})
+	}
+	if _, ok := p.unreadableSeen[path]; ok {
+		return
+	}
+	p.unreadableSeen[path] = struct{}{}
+	p.unreadable.Count++
+	path = stringutil.SanitizeUTF8(path)
+	if len(p.unreadable.Paths) < 256 && p.unreadablePathBytes+len(path) <= 64*1024 {
+		p.unreadable.Paths = append(p.unreadable.Paths, path)
+		p.unreadablePathBytes += len(path)
+	}
+}
+
 // ImportActive imports the prepared source into the active database.
 func (p *PreparedRemote) ImportActive(ctx context.Context) (result SyncStats, resultErr error) {
 	if p == nil || p.closing || p.closed {
@@ -644,26 +657,16 @@ func (p *PreparedRemote) ImportActive(ctx context.Context) (result SyncStats, re
 	if p.unreadable.Count > 0 && p.readableFiles == 0 {
 		return SyncStats{}, errors.New("remote import has no readable source files")
 	}
+	manifestUnreadable := p.unreadable.Count
 	defer func() {
-		if resultErr != nil || p.unreadable.Count == 0 {
+		if resultErr != nil || manifestUnreadable == 0 {
 			return
 		}
-		if p.readableFiles <= result.Failed {
+		if p.readableFiles <= p.unreadable.Count-manifestUnreadable {
 			resultErr = errors.New("remote import has no readable source files")
 			return
 		}
-		result.SkippedFiles.Count += p.unreadable.Count
-		bytes := 0
-		for _, path := range result.SkippedFiles.Paths {
-			bytes += len(path)
-		}
-		for _, path := range p.unreadable.Paths {
-			if len(result.SkippedFiles.Paths) >= 256 || bytes+len(path) > 64*1024 {
-				break
-			}
-			result.SkippedFiles.Paths = append(result.SkippedFiles.Paths, path)
-			bytes += len(path)
-		}
+		result.SkippedFiles = p.unreadable
 	}()
 	if p.mirrorImport == nil {
 		if p.legacy {
@@ -1381,6 +1384,12 @@ func (hs RemoteSync) prepareMirror(
 	})
 	if err != nil {
 		return nil, err
+	}
+	if prepared.unreadable.Count > 0 {
+		paths := pending.layout.paths
+		pending.config.UnreadableFile = func(path string) {
+			prepared.addUnreadable(strings.TrimPrefix(paths.pathRewriter()(path), paths.host+":"))
+		}
 	}
 	pending.Stats.PendingNew = mergeStats.New
 	pending.Stats.PendingRearmed = mergeStats.Rearmed
