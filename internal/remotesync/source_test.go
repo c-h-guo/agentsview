@@ -116,6 +116,60 @@ func TestRemoteSyncImportsThroughNonHTTPSource(t *testing.T) {
 	}
 }
 
+type unreadableManifestSource struct {
+	dirSource
+	unreadable string
+}
+
+func (s unreadableManifestSource) Manifest(ctx context.Context, targets TargetSet, visit func(ManifestEntry) error) (bool, error) {
+	return s.dirSource.Manifest(ctx, targets, func(entry ManifestEntry) error {
+		if entry.Path == s.unreadable {
+			entry = ManifestEntry{Path: entry.Path, Unreadable: true}
+		}
+		return visit(entry)
+	})
+}
+
+func TestRemoteManifestUnreadableStatus(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "project")
+	require.NoError(t, os.MkdirAll(project, 0o755))
+	good := filepath.Join(project, "good.jsonl")
+	bad := filepath.Join(project, "bad.jsonl")
+	content := []byte(testjsonl.NewSessionBuilder().AddClaudeUser("2024-01-01T00:00:00Z", "hello").String())
+	require.NoError(t, os.WriteFile(good, content, 0o644))
+	require.NoError(t, os.WriteFile(bad, content, 0o644))
+	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	source := unreadableManifestSource{dirSource: dirSource{targets: TargetSet{Dirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}}}, unreadable: bad}
+	hs := RemoteSync{Host: "devbox", DataDir: t.TempDir(), DB: database, Source: source}
+	stats, err := hs.Run(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, SkippedFiles{Count: 1, Paths: []string{bad}}, stats.SkippedFiles)
+	statuses, err := database.RemoteSyncStatuses(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, &db.RemoteSkippedFiles{Count: 1, Paths: []string{bad}}, statuses["devbox"].Skipped)
+	stats, err = hs.Run(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.SkippedFiles.Count)
+	prepared, err := hs.Prepare(t.Context())
+	require.NoError(t, err)
+	_, err = prepared.RebuildContributor(t.Context())
+	assert.ErrorContains(t, err, "unreadable source files")
+	require.NoError(t, prepared.Close())
+	require.NoError(t, os.Remove(good))
+	_, err = hs.Run(t.Context())
+	assert.ErrorContains(t, err, "no readable source files")
+	statuses, err = database.RemoteSyncStatuses(t.Context())
+	require.NoError(t, err)
+	assert.NotEmpty(t, statuses["devbox"].LastError)
+	hs.Source = source.dirSource
+	stats, err = hs.Run(t.Context())
+	require.NoError(t, err)
+	assert.Zero(t, stats.SkippedFiles.Count)
+}
+
 // paddedSource lists the remote's files plus enough made-up new files that
 // the fetch list passes its memory limit and the journal's entry limit. It
 // records the paths of every delta archive request and can refuse them.

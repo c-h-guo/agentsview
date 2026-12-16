@@ -20,6 +20,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/kit/atomicfile"
 )
@@ -467,6 +468,7 @@ type PreparedRemote struct {
 	unreadable                SkippedFiles
 	unreadableLastPath        string
 	unreadablePathBytes       int
+	readableFiles             int
 }
 
 type preparedMirrorImport struct {
@@ -576,9 +578,12 @@ func (hs RemoteSync) prepare(
 			prepared.unreadableLastPath = entry.Path
 			prepared.unreadable.Count++
 			if len(prepared.unreadable.Paths) < 256 && prepared.unreadablePathBytes+len(entry.Path) <= 64*1024 {
-				prepared.unreadable.Paths = append(prepared.unreadable.Paths, entry.Path)
+				prepared.unreadable.Paths = append(prepared.unreadable.Paths, stringutil.SanitizeUTF8(entry.Path))
 				prepared.unreadablePathBytes += len(entry.Path)
 			}
+		}
+		if err == nil && !entry.Unreadable {
+			prepared.readableFiles++
 		}
 		if _, remote := errors.AsType[*manifestOrderError](err); err == nil || remote {
 			return err
@@ -632,10 +637,34 @@ func (p *PreparedRemote) Targets() TargetSet { return p.targets }
 func (p *PreparedRemote) UnreadableFiles() SkippedFiles { return p.unreadable }
 
 // ImportActive imports the prepared source into the active database.
-func (p *PreparedRemote) ImportActive(ctx context.Context) (SyncStats, error) {
+func (p *PreparedRemote) ImportActive(ctx context.Context) (result SyncStats, resultErr error) {
 	if p == nil || p.closing || p.closed {
 		return SyncStats{}, errors.New("prepared remote source is closed")
 	}
+	if p.unreadable.Count > 0 && p.readableFiles == 0 {
+		return SyncStats{}, errors.New("remote import has no readable source files")
+	}
+	defer func() {
+		if resultErr != nil || p.unreadable.Count == 0 {
+			return
+		}
+		if p.readableFiles <= result.Failed {
+			resultErr = errors.New("remote import has no readable source files")
+			return
+		}
+		result.SkippedFiles.Count += p.unreadable.Count
+		bytes := 0
+		for _, path := range result.SkippedFiles.Paths {
+			bytes += len(path)
+		}
+		for _, path := range p.unreadable.Paths {
+			if len(result.SkippedFiles.Paths) >= 256 || bytes+len(path) > 64*1024 {
+				break
+			}
+			result.SkippedFiles.Paths = append(result.SkippedFiles.Paths, path)
+			bytes += len(path)
+		}
+	}()
 	if p.mirrorImport == nil {
 		if p.legacy {
 			stats, err := p.sync.importRoot(ctx, p.targets, p.root, p.originMetadataProvider())
@@ -718,6 +747,9 @@ func (p *PreparedRemote) RebuildContributor(
 ) (syncpkg.RebuildContributor, error) {
 	if p == nil || p.closing || p.closed {
 		return syncpkg.RebuildContributor{}, errors.New("prepared remote source is closed")
+	}
+	if p.unreadable.Count > 0 {
+		return syncpkg.RebuildContributor{}, errors.New("remote rebuild has unreadable source files")
 	}
 	layout, config, err := newImportInputs(
 		p.sync.Host, p.sync.BlockedResultCategories, p.targets, p.root,
