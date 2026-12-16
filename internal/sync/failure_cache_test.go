@@ -76,6 +76,7 @@ func TestChangedPathCachedFailureDoesNotConfirmFile(t *testing.T) {
 	file := parser.DiscoveredFile{Path: first, Agent: agent, ProviderSource: provider.source, ProviderProcess: true}
 	_, err = engine.SyncChangedPathPlanContext(t.Context(), ChangedPathPlan{Files: []parser.DiscoveredFile{file}}, nil)
 	require.Error(t, err)
+	// A cached skip alone has no failures; the second file makes this pass fail.
 	second := filepath.Join(root, "second.jsonl")
 	require.NoError(t, os.WriteFile(second, []byte("{}\n"), 0o600))
 	source := parser.SourceRef{Provider: agent, Key: second, DisplayPath: second, FingerprintKey: second}

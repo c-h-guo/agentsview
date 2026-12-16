@@ -108,6 +108,10 @@ func TestUnreadableArchiveMembersAndChildDirsAreSkipped(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{healthy, secretFile, lockedSubdir, nonSearchChild, extraUnreadable, extraUnreadable}, manifestPaths(recoveredManifest))
 
+	for _, entry := range recoveredManifest.Files {
+		assert.Equal(t, entry.Path != healthy && entry.Path != secretFile, entry.Unreadable)
+	}
+
 	var recoveredDelta bytes.Buffer
 	require.NoError(t, WriteArchiveFiles(t.Context(), &recoveredDelta, targets, []string{secretFile}))
 	assert.Equal(t, map[string][]byte{

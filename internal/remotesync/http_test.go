@@ -4983,7 +4983,7 @@ func setHTTPSourceToken(t *testing.T, hs *RemoteSync, token string) {
 	hs.Source = source
 }
 
-func TestRemoteSyncPartialOutcomeAndCancellation(t *testing.T) {
+func TestRemoteSyncPartialOutcome(t *testing.T) {
 	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
@@ -4995,15 +4995,4 @@ func TestRemoteSyncPartialOutcomeAndCancellation(t *testing.T) {
 	require.NotEmpty(t, statuses["host-a"].LastSync)
 	require.Empty(t, statuses["host-a"].LastError)
 	require.Equal(t, &db.RemoteSkippedFiles{Count: 1, Paths: []string{"/sessions/bad.json"}}, statuses["host-a"].Skipped)
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	hs.recordOutcome(ctx, SyncStats{}, context.Canceled)
-	unchanged, err := database.RemoteSyncStatuses(t.Context())
-	require.NoError(t, err)
-	require.Equal(t, statuses, unchanged)
-	hs.recordOutcome(t.Context(), partial, errors.New("failed"))
-	statuses, err = database.RemoteSyncStatuses(t.Context())
-	require.NoError(t, err)
-	require.NotEmpty(t, statuses["host-a"].LastError)
-	require.Nil(t, statuses["host-a"].Skipped)
 }

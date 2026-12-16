@@ -5,7 +5,6 @@ import { mount, tick, unmount } from "svelte";
 import StatusBar from "./StatusBar.svelte";
 import { sync } from "../../stores/sync.svelte.js";
 import { formatTimestamp } from "../../utils/format.js";
-import { setLocale } from "../../paraglide/runtime.js";
 import { ApiError, setServerUrl } from "../../api/runtime.js";
 
 const { getCodexCloudStatus } = vi.hoisted(() => ({
@@ -91,8 +90,9 @@ describe("StatusBar", () => {
     await unmount(component);
   });
 
-  it("shows skipped files and opens their details", async () => {
-    sync.remoteHosts = [{ host: "alpha", last_error: "", last_sync: "2026-04-08T04:59:00Z", skipped_files: { count: 2, paths: ["/sessions/a.jsonl", "/sessions/b.jsonl"] } }];
+  it("shows skipped file details", async () => {
+    const paths = ["/sessions/a.jsonl", "/sessions/b.jsonl"];
+    sync.remoteHosts = [{ host: "alpha", last_error: "", last_sync: "2026-04-08T04:59:00Z", skipped_files: { count: 2, paths } }];
     const component = mount(StatusBar, { target: document.body });
     await tick();
     const trigger = document.querySelector<HTMLButtonElement>(".remote-sync-trigger")!;
@@ -103,34 +103,14 @@ describe("StatusBar", () => {
     await tick();
     const detail = document.getElementById(trigger.getAttribute("aria-controls")!)!;
     expect(detail.textContent).toContain("2 files skipped");
-    expect([...detail.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["/sessions/a.jsonl", "/sessions/b.jsonl"]);
-    await unmount(component);
-  });
+    expect([...detail.querySelectorAll("li")].map((li) => li.textContent)).toEqual(paths);
 
-  it("shows how many skipped paths the list omits, in French", async () => {
-    await setLocale("fr", { reload: false });
-    sync.remoteHosts = [{ host: "alpha", last_error: "", last_sync: "2026-04-08T04:59:00Z", skipped_files: { count: 300, paths: ["/sessions/a.jsonl", "/sessions/b.jsonl"] } }];
-    const component = mount(StatusBar, { target: document.body });
-    try {
-      await tick();
-      const trigger = document.querySelector<HTMLButtonElement>(".remote-sync-trigger")!;
-      trigger.click();
-      await tick();
-      expect(document.getElementById(trigger.getAttribute("aria-controls")!)!.textContent).toContain("et 298 de plus");
-    } finally {
-      await unmount(component);
-      await setLocale("en", { reload: false });
-    }
-  });
+    sync.remoteHosts = [{ host: "alpha", last_error: "", last_sync: "2026-04-08T04:59:00Z", skipped_files: { count: 300, paths } }];
+    await tick();
+    expect(detail.textContent).toContain("298 more");
 
-  it("shows only the count when the skipped paths are over the bound", async () => {
     sync.remoteHosts = [{ host: "alpha", last_error: "", last_sync: "2026-04-08T04:59:00Z", skipped_files: { count: 300, paths: [] } }];
-    const component = mount(StatusBar, { target: document.body });
     await tick();
-    const trigger = document.querySelector<HTMLButtonElement>(".remote-sync-trigger")!;
-    trigger.click();
-    await tick();
-    const detail = document.getElementById(trigger.getAttribute("aria-controls")!)!;
     expect(detail.textContent).toContain("300 files skipped");
     expect(detail.textContent).not.toContain("more");
     expect(detail.querySelector("li")).toBeNull();

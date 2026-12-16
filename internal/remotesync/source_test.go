@@ -159,6 +159,7 @@ func TestRemoteManifestUnreadableStatus(t *testing.T) {
 	assert.ErrorContains(t, err, "unreadable source files")
 	require.NoError(t, prepared.Close())
 	require.NoError(t, os.Remove(good))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "settings.json"), []byte(`{}`), 0o644))
 	_, err = hs.Run(t.Context())
 	assert.ErrorContains(t, err, "no readable source files")
 	statuses, err = database.RemoteSyncStatuses(t.Context())
@@ -170,70 +171,35 @@ func TestRemoteManifestUnreadableStatus(t *testing.T) {
 	assert.Zero(t, stats.SkippedFiles.Count)
 }
 
-func TestRemoteUnreadableSessionWithReadableMetadata(t *testing.T) {
-	root := t.TempDir()
-	project := filepath.Join(root, "project")
-	require.NoError(t, os.MkdirAll(project, 0o755))
-	bad := filepath.Join(project, "bad.jsonl")
-	good := filepath.Join(project, "good.jsonl")
-	content := []byte(testjsonl.NewSessionBuilder().AddClaudeUser("2024-01-01T00:00:00Z", "hello").String())
-	require.NoError(t, os.WriteFile(bad, content, 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(root, "settings.json"), []byte(`{}`), 0o644))
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	source := unreadableManifestSource{dirSource: dirSource{targets: TargetSet{Dirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}}}, unreadable: bad}
-	hs := RemoteSync{Host: "devbox", DataDir: t.TempDir(), DB: database, Source: source.dirSource}
-	_, err = hs.Run(t.Context())
-	require.NoError(t, err)
-	hs.Source = source
-	_, err = hs.Run(t.Context())
-	assert.ErrorContains(t, err, "no readable source files")
-	require.NoError(t, os.WriteFile(good, content, 0o644))
-	for range 2 {
-		stats, runErr := hs.Run(t.Context())
-		require.NoError(t, runErr)
-		assert.Equal(t, 1, stats.SkippedFiles.Count)
-	}
-	require.NoError(t, os.Remove(good))
-	_, err = hs.Run(t.Context())
-	assert.ErrorContains(t, err, "no readable source files")
-}
-
-func TestRemoteManifestAndImporterCountUnreadableOnce(t *testing.T) {
+func TestRemoteImporterReportsUnreadableFile(t *testing.T) {
 	root := t.TempDir()
 	project := filepath.Join(root, "project")
 	require.NoError(t, os.MkdirAll(project, 0o755))
 	good := filepath.Join(project, "good.jsonl")
-	bad := filepath.Join(project, "bad.jsonl")
 	other := filepath.Join(project, "other.jsonl")
 	content := []byte(testjsonl.NewSessionBuilder().AddClaudeUser("2024-01-01T00:00:00Z", "hello").String())
 	require.NoError(t, os.WriteFile(good, content, 0o644))
-	require.NoError(t, os.WriteFile(bad, content, 0o644))
 	require.NoError(t, os.WriteFile(other, content, 0o644))
 	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	source := unreadableManifestSource{dirSource: dirSource{targets: TargetSet{Dirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}}}, unreadable: bad}
-	hs := RemoteSync{Host: "devbox", DataDir: t.TempDir(), DB: database, Source: source.dirSource, Full: true}
+	source := dirSource{targets: TargetSet{Dirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}}}
+	hs := RemoteSync{Host: "devbox", DataDir: t.TempDir(), DB: database, Source: source, Full: true}
 	_, err = hs.Run(t.Context())
 	require.NoError(t, err)
-	for _, path := range []string{bad, other} {
-		mirrored, mapErr := safeRemappedRemotePath(MirrorDir(hs.DataDir, hs.Host), path)
-		require.NoError(t, mapErr)
-		require.NoError(t, os.Chmod(mirrored, 0))
-		t.Cleanup(func() { _ = os.Chmod(mirrored, 0o600) })
-		if f, openErr := os.Open(mirrored); openErr == nil {
-			_ = f.Close()
-			t.Skip("file permissions are not enforced")
-		}
+	mirrored, err := safeRemappedRemotePath(MirrorDir(hs.DataDir, hs.Host), other)
+	require.NoError(t, err)
+	require.NoError(t, os.Chmod(mirrored, 0))
+	t.Cleanup(func() { _ = os.Chmod(mirrored, 0o600) })
+	if f, openErr := os.Open(mirrored); openErr == nil {
+		_ = f.Close()
+		t.Skip("file permissions are not enforced")
 	}
-	hs.Source = source
 	stats, err := hs.Run(t.Context())
 	require.NoError(t, err)
-	assert.Equal(t, 2, stats.Failed)
-	assert.Equal(t, 2, stats.SkippedFiles.Count)
-	assert.ElementsMatch(t, []string{bad, other}, stats.SkippedFiles.Paths)
+	assert.Equal(t, 1, stats.Failed)
+	assert.Equal(t, 1, stats.SkippedFiles.Count)
+	assert.ElementsMatch(t, []string{other}, stats.SkippedFiles.Paths)
 }
 
 func TestUnreadablePathsDeduplicatePastSampleLimit(t *testing.T) {

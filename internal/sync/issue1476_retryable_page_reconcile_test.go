@@ -397,6 +397,10 @@ func TestIssue1476DeferredRetryPathsRemainBounded(t *testing.T) {
 	}
 	assert.True(t, failedStats.FileRetryBatch().FullSync)
 	assert.Empty(t, failedStats.FileRetryBatch().Paths)
+	sample := failedStats.FailedPathSample()
+	require.Len(t, sample, reconciliationRetryPathLimit)
+	assert.Equal(t, "one", sample[0])
+	assert.Equal(t, strconv.Itoa(reconciliationRetryPathLimit-2), sample[len(sample)-1])
 	failedByteBound := SyncStats{fileFailures: 1}
 	failedByteBound.retainFailedPath(strings.Repeat("x", reconciliationRetryPathByteLimit+1))
 	assert.True(t, failedByteBound.FileRetryBatch().FullSync)

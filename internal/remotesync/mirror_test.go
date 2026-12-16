@@ -115,14 +115,13 @@ func TestMirrorDiffPreservesUnreadablePaths(t *testing.T) {
 	delta, err = diffManifest(root, manifest)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"/source/a.jsonl", "/source/locked/child.jsonl"}, delta.Fetch)
-}
-
-func TestMirrorDiffPreservesFileAtUnreadableDirectoryPath(t *testing.T) {
-	root := t.TempDir()
-	file := writeMirrorFile(t, root, "/source/locked", "old", time.Now())
-	delta, err := diffManifest(root, Manifest{Files: []ManifestEntry{{Path: "/source/locked", Unreadable: true, Directory: true}}})
-	require.NoError(t, err)
-	assert.NotContains(t, delta.Deletions, file)
+	t.Run("file at unreadable directory path", func(t *testing.T) {
+		root := t.TempDir()
+		file := writeMirrorFile(t, root, "/source/locked", "old", time.Now())
+		delta, err := diffManifest(root, Manifest{Files: []ManifestEntry{{Path: "/source/locked", Unreadable: true, Directory: true}}})
+		require.NoError(t, err)
+		assert.NotContains(t, delta.Deletions, file)
+	})
 }
 
 func TestMirrorDiffTruncatesMtimeToMicroseconds(t *testing.T) {

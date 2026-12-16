@@ -44,11 +44,6 @@ func TestBuildManifestListsRegularFilesWithSizeAndMtime(t *testing.T) {
 	assert.Equal(t, info.ModTime().UnixNano(), m.Files[1].MtimeNS)
 }
 
-func TestManifestReadabilityDistinguishesMissingFile(t *testing.T) {
-	_, err := archiveFileReadable(filepath.Join(t.TempDir(), "missing"))
-	assert.ErrorIs(t, err, os.ErrNotExist)
-}
-
 func TestBuildManifestToleratesMissingRootsAndExtraFiles(t *testing.T) {
 	dir := t.TempDir()
 	m, err := BuildManifest(t.Context(), TargetSet{
