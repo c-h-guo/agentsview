@@ -665,7 +665,7 @@ func (e *Engine) processProviderFile(
 	source, found, err := e.providerSourceForDiscoveredFile(ctx, provider, file)
 	if err != nil {
 		return markSourceFailure(
-			file, processResult{err: err}, failurecache.Identity{Missing: true}, e.sourcePathMissing(file),
+			file, processResult{err: err, unreadable: parser.IsPermissionError(err)}, failurecache.Identity{Missing: true}, e.sourcePathMissing(file),
 		), true
 	}
 	if !found {
@@ -1020,7 +1020,7 @@ func (e *Engine) processProviderFile(
 					forceReplace:       true,
 				}, true
 			}
-			return markSourceFailure(file, processResult{err: err},
+			return markSourceFailure(file, processResult{err: err, unreadable: parser.IsPermissionError(err)},
 				failurecache.Identity{Missing: true}, errors.Is(err, os.ErrNotExist) && e.sourcePathMissing(file)), true
 		}
 	}
@@ -1082,7 +1082,7 @@ func (e *Engine) processProviderFile(
 							ctx, provider, source,
 						)
 						if err != nil {
-							return processResult{err: err}, true
+							return processResult{err: err, unreadable: parser.IsPermissionError(err)}, true
 						}
 						if currentFingerprint != fingerprint {
 							e.clearSkip(ctx, cacheKey)
@@ -1178,7 +1178,7 @@ func (e *Engine) processProviderFile(
 		var meter parser.ContentReadMeter
 		fingerprint, err = e.providerFingerprint(parser.WithContentReadMeter(ctx, &meter), provider, source)
 		if err != nil {
-			return processResult{err: err}, true
+			return processResult{err: err, unreadable: parser.IsPermissionError(err)}, true
 		}
 		e.countContentCheck(meter.Bytes())
 		cacheKey = providerProcessCacheKey(file, source, fingerprint, providerSemantics)
@@ -1328,7 +1328,7 @@ func (e *Engine) processProviderFile(
 		if sizeErr == nil {
 			sourceBytes = sizedBytes
 		} else if !errors.Is(sizeErr, parser.ErrUseDefaultParseSourceSize) {
-			return processResult{err: sizeErr}, true
+			return processResult{err: sizeErr, unreadable: parser.IsPermissionError(sizeErr)}, true
 		}
 	}
 	unknownSourceSize := sourceBytes < 0

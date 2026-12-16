@@ -6770,14 +6770,10 @@ func mergeReconciliationSyncStats(dst *SyncStats, src SyncStats) {
 	dst.fileFailures += src.fileFailures
 	dst.unreadableFailures += src.unreadableFailures
 	dst.cachedFailureSkips += src.cachedFailureSkips
-	if src.fileRetryOverflow {
-		dst.fileRetryOverflow = true
-		dst.fileRetryPaths = nil
-	} else {
-		for _, path := range src.fileRetryPaths {
-			dst.retainFailedPath(path)
-		}
+	for _, path := range src.fileRetryPaths {
+		dst.retainFailedPath(path)
 	}
+	dst.fileRetryOverflow = dst.fileRetryOverflow || src.fileRetryOverflow
 	dst.filesOK += src.filesOK
 	dst.filesDiscovered += src.filesDiscovered
 	dst.nonContainerDiscovered += src.nonContainerDiscovered

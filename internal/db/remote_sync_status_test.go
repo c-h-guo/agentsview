@@ -73,3 +73,13 @@ func TestRemoteSyncStatusReplacesSkippedFiles(t *testing.T) {
 	require.Nil(t, statuses["host"].Skipped)
 	require.Empty(t, statuses["host"].LastError)
 }
+
+func TestRemoteSyncStatusRejectsNewerSkippedFormat(t *testing.T) {
+	database, err := Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	_, err = database.writer.Load().ExecContext(t.Context(), `INSERT INTO archive_metadata (key, value) VALUES (?, ?)`, remoteSyncSkippedPrefix+"host", `{"version":2,"count":1,"paths":[]}`)
+	require.NoError(t, err)
+	_, err = database.RemoteSyncStatuses(t.Context())
+	require.ErrorContains(t, err, "unsupported remote skipped files version 2")
+}

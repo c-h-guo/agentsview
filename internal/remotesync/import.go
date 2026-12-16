@@ -82,7 +82,7 @@ func partialImport(stats syncpkg.SyncStats, paths remotePathMap) (SkippedFiles, 
 		return SkippedFiles{}, false
 	}
 	skipped := SkippedFiles{Count: stats.Failed, Paths: []string{}}
-	for _, path := range stats.FileRetryBatch().Paths {
+	for _, path := range stats.FailedPathSample() {
 		skipped.Paths = append(skipped.Paths, stringutil.SanitizeUTF8(strings.TrimPrefix(paths.pathRewriter()(path), paths.host+":")))
 	}
 	return skipped, true

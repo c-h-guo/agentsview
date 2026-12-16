@@ -759,13 +759,17 @@ func (s *SyncStats) SetFileRetryBatch(batch WatchBatch) {
 	s.fileRetryOverflow = batch.FullSync
 }
 
+// FailedPathSample returns the bounded paths retained even when retry needs a full sync.
+func (s *SyncStats) FailedPathSample() []string {
+	return append([]string(nil), s.fileRetryPaths...)
+}
+
 func (s *SyncStats) retainFailedPath(path string) {
 	if s.fileRetryOverflow || slices.Contains(s.fileRetryPaths, path) {
 		return
 	}
 	if path == "" || len(s.fileRetryPaths) >= reconciliationRetryPathLimit || reconciliationRetryPathBytes(s.fileRetryPaths)+len(path) > reconciliationRetryPathByteLimit {
 		s.fileRetryOverflow = true
-		s.fileRetryPaths = nil
 		return
 	}
 	s.fileRetryPaths = append(s.fileRetryPaths, path)

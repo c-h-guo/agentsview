@@ -27,6 +27,11 @@ type RemoteSkippedFiles struct {
 	Paths []string `json:"paths" doc:"Paths of skipped files"`
 }
 
+type storedRemoteSkippedFiles struct {
+	Version int `json:"version"`
+	RemoteSkippedFiles
+}
+
 // RecordRemoteSyncOutcome retains the last success when a pass fails.
 func (db *DB) RecordRemoteSyncOutcome(ctx context.Context, host string, at time.Time, summary string, skipped *RemoteSkippedFiles) error {
 	if err := db.requireWritable(); err != nil {
@@ -49,7 +54,7 @@ func (db *DB) RecordRemoteSyncOutcome(ctx context.Context, host string, at time.
 					return err
 				}
 			} else {
-				data, err := json.Marshal(skipped)
+				data, err := json.Marshal(storedRemoteSkippedFiles{Version: 1, RemoteSkippedFiles: *skipped})
 				if err != nil {
 					return err
 				}
@@ -93,11 +98,14 @@ func (db *DB) RemoteSyncStatuses(ctx context.Context) (map[string]RemoteSyncStat
 		if prefix == remoteSyncOKPrefix {
 			status.LastSync = value
 		} else if prefix == remoteSyncSkippedPrefix {
-			var skipped RemoteSkippedFiles
+			var skipped storedRemoteSkippedFiles
 			if err := json.Unmarshal([]byte(value), &skipped); err != nil {
 				return nil, fmt.Errorf("decoding remote skipped files for %s: %w", host, err)
 			}
-			status.Skipped = &skipped
+			if skipped.Version != 1 {
+				return nil, fmt.Errorf("unsupported remote skipped files version %d for %s", skipped.Version, host)
+			}
+			status.Skipped = &skipped.RemoteSkippedFiles
 		} else {
 			status.LastError = value
 		}

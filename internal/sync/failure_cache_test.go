@@ -99,6 +99,17 @@ func TestChangedPathScratchFailureIsNotUnreadable(t *testing.T) {
 	assert.False(t, result.Stats.OnlyUnreadableFileFailures())
 }
 
+func TestChangedPathFingerprintPermissionFailureIsUnreadable(t *testing.T) {
+	const agent parser.AgentType = "fingerprint-permission"
+	_, engine, provider, _, path := newChangedPathOutcomeEngine(t, agent, func(string) parser.ParseOutcome { return parser.ParseOutcome{} })
+	provider.fingerprintErr = os.ErrPermission
+	file := parser.DiscoveredFile{Path: path, Agent: agent, ProviderSource: provider.source, ProviderProcess: true}
+	result, err := engine.SyncChangedPathPlanContext(t.Context(), ChangedPathPlan{Files: []parser.DiscoveredFile{file}}, nil)
+	require.Error(t, err)
+	assert.Equal(t, 1, result.Stats.Failed)
+	assert.True(t, result.Stats.OnlyUnreadableFileFailures())
+}
+
 func TestAiderParseFailureDoesNotUseMtimeFailureCache(t *testing.T) {
 	t.Parallel()
 	const agent parser.AgentType = parser.AgentAider

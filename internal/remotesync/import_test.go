@@ -617,7 +617,8 @@ func TestImporterBoundsSkippedPaths(t *testing.T) {
 	assert.Equal(t, 1, stats.SessionsSynced)
 	assert.Equal(t, 300, stats.Failed)
 	assert.Equal(t, 300, stats.SkippedFiles.Count)
-	assert.Empty(t, stats.SkippedFiles.Paths)
+	assert.Len(t, stats.SkippedFiles.Paths, 256)
+	assert.Contains(t, stats.SkippedFiles.Paths[0], "/qwen/default/sessions/bad-")
 }
 
 func TestImporterImportsEveryRemoteProviderTarget(t *testing.T) {
