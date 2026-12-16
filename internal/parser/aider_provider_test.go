@@ -2,6 +2,7 @@ package parser
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +12,27 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestAiderMemberParseReportsScratchCacheFailure(t *testing.T) {
+	root := t.TempDir()
+	history := filepath.Join(root, AiderHistoryFileName())
+	require.NoError(t, os.WriteFile(history, []byte("# aider chat started at 2026-07-14 12:00:00\n#### hello\nworld\n"), 0o600))
+	provider, ok := NewProvider(AgentAider, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	path := AiderVirtualPath(history, 0)
+	source := multiSessionSource{Root: root, Path: path, Container: history, MemberID: "0"}
+	req := ParseRequest{Source: SourceRef{Provider: AgentAider, Key: path, DisplayPath: path, Opaque: source}}
+	_, err := ParseEach(t.Context(), provider, req, func(ParseResultOutcome) error { return nil })
+	require.NoError(t, err)
+
+	failure := errors.New("scratch query failed")
+	ctx, closeCache, err := WithReconciliationCache(WithDiscoveryDiskMapQueryError(t.Context(), failure))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, closeCache()) })
+	_, err = ParseEach(ctx, provider, req, func(ParseResultOutcome) error { return nil })
+	require.ErrorIs(t, err, failure)
+	assert.True(t, IsScratchCacheError(err))
+}
 
 func TestAiderStreamingDiscoveryReportsTraversalLimits(t *testing.T) {
 	writeHistory := func(t *testing.T, root, project string) {

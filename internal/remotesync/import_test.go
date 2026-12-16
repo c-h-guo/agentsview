@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -594,6 +595,29 @@ func TestImporterReturnsPartialStatsWhenOneSourceFails(t *testing.T) {
 	session, err := database.GetSession(t.Context(), "devbox~healthy")
 	require.NoError(t, err)
 	assert.NotNil(t, session)
+}
+
+func TestImporterBoundsSkippedPaths(t *testing.T) {
+	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	root := t.TempDir()
+	good := remappedRemotePath(root, "/claude/project/good.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(good), 0o755))
+	require.NoError(t, os.WriteFile(good, []byte(testjsonl.NewSessionBuilder().AddClaudeUserWithSessionID("2026-08-15T10:00:00Z", "hello", "good").String()), 0o644))
+	badDir := remappedRemotePath(root, "/qwen/default/sessions")
+	require.NoError(t, os.MkdirAll(badDir, 0o755))
+	for i := range 300 {
+		require.NoError(t, os.WriteFile(filepath.Join(badDir, fmt.Sprintf("bad-%03d.json", i)), []byte("invalid json"), 0o644))
+	}
+	stats, err := (Importer{Host: "remote", DB: database, RequireComplete: true}).ImportExtracted(t.Context(), TargetSet{Dirs: map[parser.AgentType][]string{
+		parser.AgentClaude: {"/claude"}, parser.AgentQwenPaw: {"/qwen"},
+	}}, root)
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.SessionsSynced)
+	assert.Equal(t, 300, stats.Failed)
+	assert.Equal(t, 300, stats.SkippedFiles.Count)
+	assert.Empty(t, stats.SkippedFiles.Paths)
 }
 
 func TestImporterImportsEveryRemoteProviderTarget(t *testing.T) {

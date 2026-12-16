@@ -66,6 +66,39 @@ func TestProviderParseFailureIsCachedUntilSourceChanges(t *testing.T) {
 	assert.Equal(t, int32(3), provider.parseCalls.Load())
 }
 
+func TestChangedPathCachedFailureDoesNotConfirmFile(t *testing.T) {
+	const agent parser.AgentType = "cached-failure-confirmation"
+	_, engine, provider, root, first := newChangedPathOutcomeEngine(t, agent, func(string) parser.ParseOutcome { return parser.ParseOutcome{} })
+	info, err := os.Stat(first)
+	require.NoError(t, err)
+	provider.fingerprint = parser.SourceFingerprint{Key: first, MTimeNS: info.ModTime().UnixNano()}
+	provider.parseErr = errors.New("malformed source")
+	file := parser.DiscoveredFile{Path: first, Agent: agent, ProviderSource: provider.source, ProviderProcess: true}
+	_, err = engine.SyncChangedPathPlanContext(t.Context(), ChangedPathPlan{Files: []parser.DiscoveredFile{file}}, nil)
+	require.Error(t, err)
+	second := filepath.Join(root, "second.jsonl")
+	require.NoError(t, os.WriteFile(second, []byte("{}\n"), 0o600))
+	source := parser.SourceRef{Provider: agent, Key: second, DisplayPath: second, FingerprintKey: second}
+	newFile := parser.DiscoveredFile{Path: second, Agent: agent, ProviderSource: &source, ProviderProcess: true}
+	result, err := engine.SyncChangedPathPlanContext(t.Context(), ChangedPathPlan{Files: []parser.DiscoveredFile{file, newFile}}, nil)
+	require.Error(t, err)
+	assert.Equal(t, 1, result.Stats.Skipped)
+	assert.Equal(t, 1, result.Stats.Failed)
+	assert.Zero(t, result.Stats.ConfirmedFiles())
+	assert.True(t, result.Stats.OnlyUnreadableFileFailures())
+}
+
+func TestChangedPathScratchFailureIsNotUnreadable(t *testing.T) {
+	const agent parser.AgentType = "scratch-failure"
+	_, engine, provider, _, path := newChangedPathOutcomeEngine(t, agent, func(string) parser.ParseOutcome { return parser.ParseOutcome{} })
+	provider.parseErr = &parser.ScratchCacheError{Err: errors.New("scratch read failed")}
+	file := parser.DiscoveredFile{Path: path, Agent: agent, ProviderSource: provider.source, ProviderProcess: true}
+	result, err := engine.SyncChangedPathPlanContext(t.Context(), ChangedPathPlan{Files: []parser.DiscoveredFile{file}}, nil)
+	require.Error(t, err)
+	assert.Equal(t, 1, result.Stats.Failed)
+	assert.False(t, result.Stats.OnlyUnreadableFileFailures())
+}
+
 func TestAiderParseFailureDoesNotUseMtimeFailureCache(t *testing.T) {
 	t.Parallel()
 	const agent parser.AgentType = parser.AgentAider

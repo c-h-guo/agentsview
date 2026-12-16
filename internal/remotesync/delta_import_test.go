@@ -840,3 +840,33 @@ func TestDeltaImportReportsUnreadableFiles(t *testing.T) {
 		})
 	}
 }
+
+func TestDeltaImportScratchFailureStaysFailed(t *testing.T) {
+	database := dbtest.OpenTestDB(t)
+	root := t.TempDir()
+	aiderDir := remappedRemotePath(root, "/aider")
+	history := filepath.Join(aiderDir, parser.AiderHistoryFileName())
+	require.NoError(t, os.MkdirAll(aiderDir, 0o755))
+	require.NoError(t, os.WriteFile(history, []byte("# aider chat started at 2026-07-14 12:00:00\n#### hello\nworld\n"), 0o600))
+	virtual := parser.AiderVirtualPath(history, 0)
+	aider := parser.SourceRef{Provider: parser.AgentAider, Key: virtual, DisplayPath: virtual, FingerprintKey: virtual}
+	goodDir := remappedRemotePath(root, "/claude")
+	good := filepath.Join(goodDir, "project", "healthy.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(good), 0o755))
+	require.NoError(t, os.WriteFile(good, []byte(testjsonl.NewSessionBuilder().AddClaudeUserWithSessionID("2026-08-15T10:00:00Z", "hello", "healthy").String()), 0o644))
+	claude := parser.SourceRef{Provider: parser.AgentClaude, Key: good, DisplayPath: good, FingerprintKey: good}
+	layout := importLayout{engineDirs: map[parser.AgentType][]string{parser.AgentAider: {aiderDir}, parser.AgentClaude: {goodDir}}, paths: remotePathMap{host: "remote", root: root, remoteDirs: []string{"/aider", "/claude"}, localDirs: []string{aiderDir, goodDir}}}
+	pending := &PreparedDeltaImport{database: database, layout: layout, config: importEngineConfig("remote", nil, layout), plan: syncpkg.ChangedPathPlan{Files: []parser.DiscoveredFile{
+		{Path: virtual, Agent: parser.AgentAider, ProviderSource: &aider, ProviderProcess: true},
+		{Path: good, Agent: parser.AgentClaude, ProviderSource: &claude, ProviderProcess: true},
+	}}, apply: database.ApplyRemoteSkippedFileChanges}
+	ctx, closeCache, err := parser.WithReconciliationCache(parser.WithDiscoveryDiskMapQueryError(t.Context(), errors.New("scratch read failed")))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, closeCache()) })
+	stats, err := pending.Execute(ctx)
+	require.Error(t, err)
+	assert.Equal(t, 1, stats.SessionsSynced)
+	assert.Equal(t, 1, stats.Failed)
+	assert.Empty(t, stats.SkippedFiles)
+	assert.Equal(t, JournalProcessingFailures, stats.JournalOutcome)
+}
