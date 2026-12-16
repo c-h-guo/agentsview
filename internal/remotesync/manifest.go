@@ -12,14 +12,16 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-// ManifestEntry describes one regular file available for remote sync.
+// ManifestEntry describes a regular file or an unreadable path.
 // MtimeNS is Unix nanoseconds from the server's stat; combined with
 // PAX tar headers it gives the client's mirror diff the same
 // (size, mtime) change signal local sync uses.
 type ManifestEntry struct {
-	Path    string `json:"path"`
-	Size    int64  `json:"size"`
-	MtimeNS int64  `json:"mtime_ns"`
+	Path       string `json:"path"`
+	Size       int64  `json:"size"`
+	MtimeNS    int64  `json:"mtime_ns"`
+	Unreadable bool   `json:"unreadable,omitempty"`
+	Directory  bool   `json:"directory,omitempty"`
 }
 
 // Manifest lists every syncable regular file under a TargetSet, sorted by
@@ -29,10 +31,10 @@ type Manifest struct {
 }
 
 // BuildManifest walks the target dirs and extra files and returns a
-// manifest of regular files, sorted by path. Symlinks, special files,
-// and unreadable child entries are excluded, matching WriteArchive and
-// WriteArchiveFiles. Missing roots and extra files are tolerated: sync
-// races against live agents deleting files.
+// manifest sorted by path. Symlinks and special files are excluded.
+// Unreadable entries are marked so the collector can preserve their mirror
+// contents. Missing roots and extra files are tolerated: sync races against
+// live agents deleting files.
 //
 // Sanitized file-scoped agents (Windsurf) are rejected: their raw
 // directory tree differs from the sanitized subset WriteArchive
@@ -64,24 +66,36 @@ func BuildManifest(ctx context.Context, targets TargetSet) (Manifest, error) {
 			MtimeNS: info.ModTime().UnixNano(),
 		})
 	}
+	unreadable := func(path string, directory bool) {
+		m.Files = append(m.Files, ManifestEntry{Path: path, Unreadable: true, Directory: directory})
+	}
 	addLstat := func(path string) error {
 		if forbidden.within(path) {
 			return nil
 		}
 		info, err := os.Lstat(path)
 		if err != nil {
-			if isSkippableArchiveError(err) {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			if errors.Is(err, os.ErrPermission) {
+				unreadable(path, false)
 				return nil
 			}
 			return fmt.Errorf("stat manifest file %q: %w", path, err)
 		}
 		if info.Mode().IsRegular() {
 			readable, readErr := archiveFileReadable(path)
+			if os.IsNotExist(readErr) {
+				return nil
+			}
 			if readErr != nil {
 				return fmt.Errorf("check manifest file %q: %w", path, readErr)
 			}
 			if readable {
 				add(path, info)
+			} else {
+				unreadable(path, false)
 			}
 		}
 		return nil
@@ -97,7 +111,7 @@ func BuildManifest(ctx context.Context, targets TargetSet) (Manifest, error) {
 			if _, ok := snapshotPaths[filepath.Clean(root)]; ok {
 				continue
 			}
-			if err := manifestWalk(root, forbidden, add); err != nil {
+			if err := manifestWalk(root, forbidden, add, unreadable); err != nil {
 				return Manifest{}, err
 			}
 		}
@@ -150,6 +164,9 @@ func sortManifestByMirrorPath(entries []ManifestEntry) {
 		if err != nil {
 			key = entry.Path
 		}
+		if entry.Directory {
+			key += "/"
+		}
 		keys[entry.Path] = key
 	}
 	sort.SliceStable(entries, func(i, j int) bool {
@@ -158,7 +175,7 @@ func sortManifestByMirrorPath(entries []ManifestEntry) {
 }
 
 func manifestWalk(
-	root string, forbidden forbiddenRootMatcher, add func(string, os.FileInfo),
+	root string, forbidden forbiddenRootMatcher, add func(string, os.FileInfo), unreadable func(string, bool),
 ) error {
 	if forbidden.within(root) {
 		return nil
@@ -176,11 +193,16 @@ func manifestWalk(
 	if !info.IsDir() {
 		if info.Mode().IsRegular() {
 			readable, readErr := archiveFileReadable(root)
+			if os.IsNotExist(readErr) {
+				return nil
+			}
 			if readErr != nil {
 				return fmt.Errorf("check manifest file %q: %w", root, readErr)
 			}
 			if readable {
 				add(root, info)
+			} else {
+				unreadable(root, false)
 			}
 		}
 		return nil
@@ -188,7 +210,11 @@ func manifestWalk(
 	cleanRoot := filepath.Clean(root)
 	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
-			if os.IsNotExist(err) || (filepath.Clean(path) != cleanRoot && isSkippableArchiveError(err)) {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			if filepath.Clean(path) != cleanRoot && errors.Is(err, os.ErrPermission) {
+				unreadable(path, entry != nil && entry.IsDir())
 				return nil
 			}
 			return err
@@ -204,7 +230,11 @@ func manifestWalk(
 			// Lstat on a direct child fails with EACCES only when root itself
 			// lacks search (+x) permission (e.g. mode 0400), so fail the root
 			// rather than emitting an empty manifest.
-			if os.IsNotExist(err) || (filepath.Clean(filepath.Dir(path)) != cleanRoot && isSkippableArchiveError(err)) {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			if filepath.Clean(filepath.Dir(path)) != cleanRoot && errors.Is(err, os.ErrPermission) {
+				unreadable(path, entry.IsDir())
 				return nil
 			}
 			return err
@@ -213,10 +243,14 @@ func manifestWalk(
 			return nil
 		}
 		readable, readErr := archiveFileReadable(path)
+		if os.IsNotExist(readErr) {
+			return nil
+		}
 		if readErr != nil {
 			return fmt.Errorf("check manifest file %q: %w", path, readErr)
 		}
 		if !readable {
+			unreadable(path, false)
 			return nil
 		}
 		add(path, info)
@@ -227,7 +261,7 @@ func manifestWalk(
 func probeOpenReadable(path string) (bool, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		if isSkippableArchiveError(err) {
+		if errors.Is(err, os.ErrPermission) {
 			return false, nil
 		}
 		return false, err

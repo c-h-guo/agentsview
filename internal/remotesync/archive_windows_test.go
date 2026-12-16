@@ -73,7 +73,8 @@ func TestUnreadableArchiveMembersAreSkippedOnWindows(t *testing.T) {
 
 	manifest, err := BuildManifest(t.Context(), targets)
 	require.NoError(t, err)
-	assert.Equal(t, []string{healthy}, manifestPaths(manifest))
+	assert.Equal(t, []string{healthy, secret}, manifestPaths(manifest))
+	assert.True(t, manifest.Files[1].Unreadable)
 
 	var fullBuf bytes.Buffer
 	require.NoError(t, WriteArchive(t.Context(), &fullBuf, targets))

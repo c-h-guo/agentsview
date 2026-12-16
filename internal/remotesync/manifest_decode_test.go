@@ -33,6 +33,16 @@ func TestDecodeManifestHandsOverEntriesBeforeTheReplyEnds(t *testing.T) {
 	require.NoError(t, <-done)
 }
 
+func TestDecodeManifestUnreadableEntry(t *testing.T) {
+	var entries []ManifestEntry
+	err := DecodeManifest(strings.NewReader(`{"files":[{"path":"/locked","unreadable":true},{"path":"/ok","size":1,"mtime_ns":2}]}`), func(entry ManifestEntry) error {
+		entries = append(entries, entry)
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []ManifestEntry{{Path: "/locked", Unreadable: true}, {Path: "/ok", Size: 1, MtimeNS: 2}}, entries)
+}
+
 func TestDecodeManifestBoundsEachEntry(t *testing.T) {
 	// The longest Windows path is 32,767 UTF-16 units; a three-byte UTF-8
 	// character per unit is the most a real path can take.

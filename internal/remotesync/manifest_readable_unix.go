@@ -20,8 +20,7 @@ func archiveFileReadable(path string) (bool, error) {
 		errors.Is(err, unix.EOPNOTSUPP) {
 		return probeOpenReadable(path)
 	}
-	if os.IsNotExist(err) || os.IsPermission(err) ||
-		errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) {
+	if errors.Is(err, os.ErrPermission) {
 		return false, nil
 	}
 	return false, err

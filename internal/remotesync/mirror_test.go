@@ -92,6 +92,39 @@ func TestMirrorDiffFetchesNewChangedAndDeletesStale(t *testing.T) {
 	assert.Equal(t, 4, delta.Total)
 }
 
+func TestMirrorDiffPreservesUnreadablePaths(t *testing.T) {
+	root := t.TempDir()
+	now := time.Now()
+	file := writeMirrorFile(t, root, "/source/a.jsonl", "old", now)
+	child := writeMirrorFile(t, root, "/source/locked/child.jsonl", "old", now)
+	neighbor := writeMirrorFile(t, root, "/source/locked-other.jsonl", "old", now)
+	stale := writeMirrorFile(t, root, "/source/stale.jsonl", "old", now)
+	manifest := Manifest{Files: []ManifestEntry{
+		{Path: "/source/a.jsonl", Unreadable: true},
+		{Path: "/source/locked", Unreadable: true, Directory: true},
+	}}
+	delta, err := diffManifest(root, manifest)
+	require.NoError(t, err)
+	assert.Empty(t, delta.Fetch)
+	assert.Equal(t, []string{neighbor, stale}, delta.Deletions)
+	assert.NotContains(t, delta.Deletions, file)
+	assert.NotContains(t, delta.Deletions, child)
+
+	manifest.Files[0] = ManifestEntry{Path: "/source/a.jsonl", Size: 4, MtimeNS: now.UnixNano()}
+	manifest.Files[1] = ManifestEntry{Path: "/source/locked/child.jsonl", Size: 4, MtimeNS: now.UnixNano()}
+	delta, err = diffManifest(root, manifest)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/source/a.jsonl", "/source/locked/child.jsonl"}, delta.Fetch)
+}
+
+func TestMirrorDiffPreservesFileAtUnreadableDirectoryPath(t *testing.T) {
+	root := t.TempDir()
+	file := writeMirrorFile(t, root, "/source/locked", "old", time.Now())
+	delta, err := diffManifest(root, Manifest{Files: []ManifestEntry{{Path: "/source/locked", Unreadable: true, Directory: true}}})
+	require.NoError(t, err)
+	assert.NotContains(t, delta.Deletions, file)
+}
+
 func TestMirrorDiffTruncatesMtimeToMicroseconds(t *testing.T) {
 	root := t.TempDir()
 	base := time.Date(2026, 7, 8, 10, 0, 0, 111222000, time.UTC)

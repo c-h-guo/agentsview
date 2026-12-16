@@ -76,7 +76,10 @@ func TestUnreadableArchiveMembersAndChildDirsAreSkipped(t *testing.T) {
 
 	manifest, err := BuildManifest(t.Context(), targets)
 	require.NoError(t, err)
-	assert.Equal(t, []string{healthy}, manifestPaths(manifest))
+	assert.Equal(t, []string{healthy, secretFile, lockedSubdir, nonSearchChild, extraUnreadable, extraUnreadable}, manifestPaths(manifest))
+	for _, entry := range manifest.Files {
+		assert.Equal(t, entry.Path != healthy, entry.Unreadable)
+	}
 
 	var fullBuf bytes.Buffer
 	require.NoError(t, WriteArchive(t.Context(), &fullBuf, targets))
@@ -103,7 +106,7 @@ func TestUnreadableArchiveMembersAndChildDirsAreSkipped(t *testing.T) {
 	require.NoError(t, os.Chmod(secretFile, 0o644))
 	recoveredManifest, err := BuildManifest(t.Context(), targets)
 	require.NoError(t, err)
-	assert.Equal(t, []string{healthy, secretFile}, manifestPaths(recoveredManifest))
+	assert.Equal(t, []string{healthy, secretFile, lockedSubdir, nonSearchChild, extraUnreadable, extraUnreadable}, manifestPaths(recoveredManifest))
 
 	var recoveredDelta bytes.Buffer
 	require.NoError(t, WriteArchiveFiles(t.Context(), &recoveredDelta, targets, []string{secretFile}))

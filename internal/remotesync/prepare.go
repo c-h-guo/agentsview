@@ -464,6 +464,9 @@ type PreparedRemote struct {
 	originMetadata            *OriginMetadataResponse
 	originMetadataCursor      db.RemoteOriginMetadataCursor
 	originTargetDirs          string
+	unreadable                SkippedFiles
+	unreadableLastPath        string
+	unreadablePathBytes       int
 }
 
 type preparedMirrorImport struct {
@@ -569,6 +572,14 @@ func (hs RemoteSync) prepare(
 	manifestStarted := time.Now()
 	supported, err := hs.Source.Manifest(ctx, dirScoped, func(entry ManifestEntry) error {
 		err := diff.add(entry)
+		if err == nil && entry.Unreadable && prepared.unreadableLastPath != entry.Path {
+			prepared.unreadableLastPath = entry.Path
+			prepared.unreadable.Count++
+			if len(prepared.unreadable.Paths) < 256 && prepared.unreadablePathBytes+len(entry.Path) <= 64*1024 {
+				prepared.unreadable.Paths = append(prepared.unreadable.Paths, entry.Path)
+				prepared.unreadablePathBytes += len(entry.Path)
+			}
+		}
 		if _, remote := errors.AsType[*manifestOrderError](err); err == nil || remote {
 			return err
 		}
@@ -616,6 +627,9 @@ func (p *PreparedRemote) Root() string { return p.root }
 
 // Targets returns the target set represented by Root.
 func (p *PreparedRemote) Targets() TargetSet { return p.targets }
+
+// UnreadableFiles returns a count and bounded path sample from the manifest.
+func (p *PreparedRemote) UnreadableFiles() SkippedFiles { return p.unreadable }
 
 // ImportActive imports the prepared source into the active database.
 func (p *PreparedRemote) ImportActive(ctx context.Context) (SyncStats, error) {

@@ -185,6 +185,9 @@ func (d *mirrorDiff) add(entry ManifestEntry) error {
 		return fmt.Errorf("manifest path %q: %w", entry.Path, err)
 	}
 	key := filepath.ToSlash(rel)
+	if entry.Directory && entry.Unreadable {
+		key += "/"
+	}
 	if d.delta.Total > 0 {
 		// Two remote spellings of one path map to the same mirror file.
 		if key == d.lastKey {
@@ -199,12 +202,22 @@ func (d *mirrorDiff) add(entry ManifestEntry) error {
 	d.lastKey = key
 	d.delta.Total++
 	for d.local != nil && d.local.rel < key {
-		if err := d.remove(*d.local); err != nil {
-			return err
+		if !(entry.Unreadable && entry.Directory && d.local.rel == strings.TrimSuffix(key, "/")) {
+			if err := d.remove(*d.local); err != nil {
+				return err
+			}
 		}
 		if err := d.advance(); err != nil {
 			return err
 		}
+	}
+	if entry.Unreadable {
+		for d.local != nil && (d.local.rel == key || (entry.Directory && strings.HasPrefix(d.local.rel, key))) {
+			if err := d.advance(); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	if d.local != nil && d.local.rel == key {
 		info := d.local.info

@@ -140,7 +140,7 @@ func TestHTTPSyncRejectsRemoteWithoutProtocolHandshake(t *testing.T) {
 }
 
 func TestHTTPSyncRejectsMismatchedRemoteProtocol(t *testing.T) {
-	for _, version := range []string{"1", strconv.Itoa(ProtocolVersion + 1)} {
+	for _, version := range []string{"1", "2", strconv.Itoa(ProtocolVersion + 1)} {
 		t.Run(version, func(t *testing.T) {
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set(ProtocolHeader, version)
